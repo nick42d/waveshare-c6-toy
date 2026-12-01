@@ -54,7 +54,7 @@ pub async fn display_manager(
                     || prev_sound != sound_enabled
                 {
                     display.draw_region(header_rect(), |target| {
-                        draw_header(*popped_count, *sheets_popped, target);
+                        draw_header(*popped_count, *sheets_popped, *sound_enabled, target);
                     });
                 }
                 for (i, (prev, curr)) in prev_bubbles.iter().zip(bubbles.iter()).enumerate() {
