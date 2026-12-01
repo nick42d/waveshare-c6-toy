@@ -72,8 +72,8 @@ pub const fn bubble_center(crop: CropOffset, index: usize) -> Point {
     let row = (index / FULL_GRID_COLS) as i32;
     let col = (index % FULL_GRID_COLS) as i32;
     let stagger_x = if row % 2 == 1 { FULL_CELL_SIZE / 2 } else { 0 };
-    let cx = crop.x - FULL_CELL_SIZE + col * FULL_CELL_SIZE + stagger_x + FULL_CELL_SIZE / 2;
-    let cy = HEADER_H as i32 + crop.y - FULL_ROW_STEP + row * FULL_ROW_STEP + FULL_ROW_STEP / 2;
+    let cx = crop.x - FULL_CELL_SIZE + col * FULL_CELL_SIZE - stagger_x + FULL_CELL_SIZE / 2;
+    let cy = HEADER_H as i32 + crop.y - FULL_ROW_STEP + row * FULL_ROW_STEP;
     Point::new(cx, cy)
 }
 

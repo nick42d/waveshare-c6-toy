@@ -38,10 +38,7 @@ pub async fn display_manager(
     loop {
         let next_frame = DISPLAY_SIGNAL.wait().await;
         render_frame(&mut display, last_drawn.as_deref(), &next_frame).await;
-        match last_drawn {
-            Some(ref mut boxed) => **boxed = next_frame,
-            None => last_drawn = Some(alloc::boxed::Box::new(next_frame)),
-        }
+        last_drawn = Some(next_frame);
     }
 }
 

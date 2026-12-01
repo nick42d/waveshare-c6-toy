@@ -62,7 +62,8 @@ static STAGE_BUF: StaticCell<[u8; STAGE_BUF_BYTES]> = StaticCell::new();
 static I2C_BUS: StaticCell<SharedI2cBus> = StaticCell::new();
 static MESSAGE_CHANNEL: Channel<CriticalSectionRawMutex, Event, MESSAGE_CHANNEL_SIZE> =
     Channel::new();
-static DISPLAY_SIGNAL: Signal<CriticalSectionRawMutex, DisplayState> = Signal::new();
+static DISPLAY_SIGNAL: Signal<CriticalSectionRawMutex, alloc::boxed::Box<DisplayState>> =
+    Signal::new();
 
 #[panic_handler]
 fn panic(panic_info: &core::panic::PanicInfo) -> ! {

@@ -189,7 +189,7 @@ impl State {
 pub fn output_state(state: &mut State) {
     let next_display_state = state.to_display_state();
     if state.last_display_state.as_deref() != Some(&next_display_state) {
-        DISPLAY_SIGNAL.signal(next_display_state.clone());
+        DISPLAY_SIGNAL.signal(alloc::boxed::Box::new(next_display_state.clone()));
         match state.last_display_state {
             Some(ref mut boxed) => **boxed = next_display_state,
             None => state.last_display_state = Some(alloc::boxed::Box::new(next_display_state)),
