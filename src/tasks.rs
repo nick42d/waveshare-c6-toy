@@ -1,17 +1,23 @@
 use crate::bubble_wrap_ui::{
     DisplayState, bubble_cell_rect, draw, draw_bubble, draw_header, header_rect,
 };
-use crate::config_consts::TOUCH_POLL_INTERVAL;
-use crate::hardware_controllers::{
-    Co5300DisplayController, Cst9220TouchController, SharedI2cBus, StripFramebuffer,
+use crate::config_consts::{
+    BUTTON_DEBOUNCE_DUR, SHAKE_COOLDOWN_DUR, SHAKE_POLL_INTERVAL, TOUCH_POLL_INTERVAL,
 };
-use crate::state::effect::{Event, TouchEvent};
+use crate::hardware_controllers::{
+    Co5300DisplayController, Cst9220TouchController, Es8311AudioController, Qmi8658ImuController,
+    SharedI2cBus, SoundEffect, StripFramebuffer,
+};
+use crate::state::effect::{ButtonEvent, Event, ImuEvent, TouchEvent};
 use crate::{DISPLAY_SIGNAL, MESSAGE_CHANNEL_SIZE};
 use defmt::{info, warn};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Sender;
+use embassy_sync::signal::Signal;
 use embassy_time::Timer;
+use esp_hal::dma::DmaTxBuf;
 use esp_hal::gpio::{Input, Output};
+use esp_hal::i2s::master::I2sTx;
 use esp_hal::spi::master::Spi;
 
 #[embassy_executor::task]
@@ -115,6 +121,78 @@ pub async fn touch_manager(
                 }
             }
             Timer::after(TOUCH_POLL_INTERVAL).await;
+        }
+    }
+}
+
+#[embassy_executor::task]
+pub async fn audio_manager(
+    i2s_tx: I2sTx<'static, esp_hal::Blocking>,
+    tx_buf: DmaTxBuf,
+    audio_signal: &'static Signal<CriticalSectionRawMutex, SoundEffect>,
+) {
+    let mut audio = Es8311AudioController::new(i2s_tx, tx_buf);
+    info!("Audio manager started");
+    loop {
+        let effect = audio_signal.wait().await;
+        audio.play(effect).await;
+    }
+}
+
+#[embassy_executor::task]
+pub async fn sound_button_manager(
+    mut btn_pin: Input<'static>,
+    tx: Sender<'static, CriticalSectionRawMutex, Event, MESSAGE_CHANNEL_SIZE>,
+) {
+    info!("Sound toggle button manager started");
+    loop {
+        btn_pin.wait_for_falling_edge().await;
+        Timer::after(BUTTON_DEBOUNCE_DUR).await;
+        if btn_pin.is_low() {
+            tx.send(Event::Button(ButtonEvent::SoundToggle)).await;
+            btn_pin.wait_for_rising_edge().await;
+            Timer::after(BUTTON_DEBOUNCE_DUR).await;
+        }
+    }
+}
+
+#[allow(
+    clippy::large_stack_frames,
+    reason = "embassy task future lives in static arena"
+)]
+#[embassy_executor::task]
+pub async fn imu_manager(
+    i2c_bus: &'static SharedI2cBus,
+    tx: Sender<'static, CriticalSectionRawMutex, Event, MESSAGE_CHANNEL_SIZE>,
+) {
+    let init_res = {
+        let mut i2c = i2c_bus.lock().await;
+        Qmi8658ImuController::init(&mut i2c).await
+    };
+    match init_res {
+        Ok(id) => info!("QMI8658 IMU initialized (WHO_AM_I = {:#04x})", id),
+        Err(e) => {
+            warn!("QMI8658 IMU init failed (shake disabled): {}", e);
+            return;
+        }
+    }
+
+    loop {
+        Timer::after(SHAKE_POLL_INTERVAL).await;
+        let sample = {
+            let mut i2c = i2c_bus.lock().await;
+            Qmi8658ImuController::read_accel(&mut i2c).await
+        };
+        match sample {
+            Ok((ax, ay, az)) if Qmi8658ImuController::is_shake(ax, ay, az) => {
+                info!("Shake detected! Resetting sheet");
+                tx.send(Event::Imu(ImuEvent::Shaken)).await;
+                Timer::after(SHAKE_COOLDOWN_DUR).await;
+            }
+            Ok(_) => {}
+            Err(e) => {
+                warn!("QMI8658 read error: {}", e);
+            }
         }
     }
 }

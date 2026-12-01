@@ -8,14 +8,19 @@
 #![deny(clippy::large_stack_frames)]
 
 use crate::bubble_wrap_ui::DisplayState;
-use crate::config_consts::{DISPLAY_SPI_FREQ_MHZ, I2C_FREQ_KHZ, assign_peripherals};
+use crate::config_consts::{
+    AUDIO_SAMPLE_RATE_HZ, DISPLAY_SPI_FREQ_MHZ, I2C_FREQ_KHZ, assign_peripherals,
+};
 use crate::hardware_controllers::{
-    AudioController, Axp2101Controller, SharedI2cBus, SoundEffect, StripFramebuffer,
+    AUDIO_BUF_BYTES, AudioController, Axp2101Controller, Es8311AudioController, SharedI2cBus,
+    SoundEffect, StripFramebuffer,
 };
 use crate::round_robin_select::{PollFirst2, unbiased_select_slice};
 use crate::state::effect::{Event, TimerEvent};
 use crate::state::{State, output_state};
-use crate::tasks::{display_manager, touch_manager};
+use crate::tasks::{
+    audio_manager, display_manager, imu_manager, sound_button_manager, touch_manager,
+};
 use crate::utils::{TimerFuture, timer_future_at};
 use defmt::{debug, error, info};
 use effect_lite::Effect;
@@ -27,8 +32,10 @@ use embassy_sync::mutex::Mutex;
 use embassy_sync::signal::Signal;
 use embassy_time::Instant;
 use esp_hal::clock::CpuClock;
+use esp_hal::dma_tx_buffer;
 use esp_hal::gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull};
 use esp_hal::i2c::master::{Config as I2cConfig, I2c};
+use esp_hal::i2s::master::{Channels, DataFormat, I2s, TdmConfig};
 use esp_hal::rng::Rng;
 use esp_hal::spi::Mode;
 use esp_hal::spi::master::{Config as SpiConfig, Spi};
@@ -90,6 +97,7 @@ async fn main(spawner: Spawner) -> ! {
     .with_scl(peripherals.i2c_scl_pin);
 
     Axp2101Controller::reset_display_power(&mut i2c).await;
+    Es8311AudioController::init_codec(&mut i2c);
     let i2c_bus = I2C_BUS.init(Mutex::new(i2c.into_async()));
 
     // 2. Configure QSPI on SPI2 for the CO5300 AMOLED
@@ -107,19 +115,47 @@ async fn main(spawner: Spawner) -> ! {
     .with_sio2(peripherals.lcd_sio2_pin)
     .with_sio3(peripherals.lcd_sio3_pin);
 
+    // 3. Configure I2S0 TX for the ES8311 audio codec
+    let i2s = I2s::new(
+        peripherals.i2s0,
+        peripherals.dma_ch0,
+        TdmConfig::new_tdm_philips()
+            .with_sample_rate(Rate::from_hz(AUDIO_SAMPLE_RATE_HZ))
+            .with_data_format(DataFormat::Data16Channel16)
+            .with_channels(Channels::STEREO),
+    )
+    .unwrap()
+    .with_mclk(peripherals.i2s_mclk_pin);
+    let i2s_tx = i2s
+        .i2s_tx
+        .with_bclk(peripherals.i2s_bclk_pin)
+        .with_ws(peripherals.i2s_ws_pin)
+        .with_dout(peripherals.i2s_dout_pin)
+        .build();
+    let audio_tx_buf = dma_tx_buffer!(AUDIO_BUF_BYTES).unwrap();
+
     let tp_rst = Output::new(peripherals.tp_rst_pin, Level::High, OutputConfig::default());
     let tp_int = Input::new(
         peripherals.tp_int_pin,
         InputConfig::default().with_pull(Pull::Up),
     );
+    let key_btn = Input::new(
+        peripherals.key_btn_pin,
+        InputConfig::default().with_pull(Pull::Up),
+    );
 
+    let audio_controller = AudioController;
     let fb = STRIP_FB.init(StripFramebuffer::new());
     spawner.spawn(display_manager(spi, fb).unwrap());
     spawner.spawn(touch_manager(i2c_bus, tp_rst, tp_int, MESSAGE_CHANNEL.sender()).unwrap());
+    spawner.spawn(
+        audio_manager(i2s_tx, audio_tx_buf, audio_controller.get_signal()).unwrap(),
+    );
+    spawner.spawn(sound_button_manager(key_btn, MESSAGE_CHANNEL.sender()).unwrap());
+    spawner.spawn(imu_manager(i2c_bus, MESSAGE_CHANNEL.sender()).unwrap());
 
     info!("Tasks spawned");
 
-    let audio_controller = AudioController;
     let mut state = State::default();
     output_state(&mut state);
 
