@@ -85,10 +85,6 @@ fn render_frame(
     }
 }
 
-#[allow(
-    clippy::large_stack_frames,
-    reason = "embassy task future lives in static arena"
-)]
 #[embassy_executor::task]
 pub async fn touch_manager(
     i2c_bus: &'static SharedI2cBus,
@@ -167,10 +163,6 @@ pub async fn sound_button_manager(
     }
 }
 
-#[allow(
-    clippy::large_stack_frames,
-    reason = "embassy task future lives in static arena"
-)]
 #[embassy_executor::task]
 pub async fn imu_manager(
     i2c_bus: &'static SharedI2cBus,

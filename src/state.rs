@@ -52,10 +52,6 @@ pub struct State {
 }
 
 impl State {
-    #[allow(
-        clippy::large_stack_frames,
-        reason = "constructs top-level State once at startup"
-    )]
     pub fn new(rng_seed: u32) -> Self {
         let mut rng_state = if rng_seed == 0 { 0x1234_5678 } else { rng_seed };
         let sheet_origin = Self::random_sheet_origin_from(&mut rng_state);
