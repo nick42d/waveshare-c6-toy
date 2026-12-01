@@ -1,11 +1,11 @@
 use crate::config_consts::{
     BACKGROUND_COLOUR, BUBBLE_CORE_COLOUR, BUBBLE_FILL_COLOUR, BUBBLE_HIGHLIGHT_COLOUR,
-    BUBBLE_POPPED_FILL_COLOUR, BUBBLE_POPPED_RIM_COLOUR, BUBBLE_POPPING_RING_COLOUR,
-    BUBBLE_POPPING_SPARK_COLOUR, BUBBLE_RIM_COLOUR, BUBBLE_SHADOW_COLOUR, CELEBRATION_TEXT_COLOUR,
-    DEFAULT_SHEET_ORIGIN_X, DEFAULT_SHEET_ORIGIN_Y, DISPLAY_H, DISPLAY_W, GRID_COLS, GRID_ROWS,
-    HEADER_ACCENT_COLOUR, HEADER_BG_COLOUR, HEADER_H, HEADER_TEXT_COLOUR, SHEET_BG_COLOUR,
-    SHEET_BORDER_COLOUR, SHEET_PADDING, SPEAKER_OFF_COLOUR, SPEAKER_ON_COLOUR, TOTAL_BUBBLES,
-    V2_BUBBLE_DIAMETER, V2_CELL_SIZE,
+    BUBBLE_POPPED_FILL_COLOUR, BUBBLE_POPPED_RIM_COLOUR, BUBBLE_POPPING_FLASH_COLOUR,
+    BUBBLE_POPPING_RING_COLOUR, BUBBLE_POPPING_SPARK_COLOUR, BUBBLE_RIM_COLOUR,
+    BUBBLE_SHADOW_COLOUR, CELEBRATION_TEXT_COLOUR, DEFAULT_SHEET_ORIGIN_X, DEFAULT_SHEET_ORIGIN_Y,
+    DISPLAY_H, DISPLAY_W, GRID_COLS, GRID_ROWS, HEADER_ACCENT_COLOUR, HEADER_BG_COLOUR, HEADER_H,
+    HEADER_TEXT_COLOUR, SHEET_BG_COLOUR, SHEET_BORDER_COLOUR, SHEET_PADDING, SPEAKER_OFF_COLOUR,
+    SPEAKER_ON_COLOUR, TOTAL_BUBBLES, V2_BUBBLE_DIAMETER, V2_CELL_SIZE,
 };
 use core::fmt::Write;
 use embedded_graphics::{
@@ -310,19 +310,84 @@ where
     D: DrawTarget<Color = Rgb565>,
     D::Error: core::fmt::Debug,
 {
-    let ring_d = V2_BUBBLE_DIAMETER + (step as u32 + 1) * 4;
-    Circle::with_center(center, ring_d.min((V2_CELL_SIZE - 2) as u32))
-        .into_styled(PrimitiveStyle::with_stroke(BUBBLE_POPPING_RING_COLOUR, 3))
-        .draw(display)
-        .unwrap();
-    let inner = 12 + (step as i32) * 3;
-    let outer = 22 + (step as i32) * 4;
+    match step {
+        0 => {
+            // Rupture flash: swollen bubble + bright core flash
+            let style = PrimitiveStyleBuilder::new()
+                .fill_color(BUBBLE_POPPING_FLASH_COLOUR)
+                .stroke_color(BUBBLE_HIGHLIGHT_COLOUR)
+                .stroke_width(3)
+                .build();
+            Circle::with_center(center, V2_BUBBLE_DIAMETER + 6)
+                .into_styled(style)
+                .draw(display)
+                .unwrap();
+        }
+        1 => {
+            // Burst: bold shockwave ring + 8 long radiating lines
+            Circle::with_center(center, (V2_CELL_SIZE - 4) as u32)
+                .into_styled(PrimitiveStyle::with_stroke(BUBBLE_POPPING_RING_COLOUR, 3))
+                .draw(display)
+                .unwrap();
+            draw_pop_sparks(center, 10, 26, display);
+        }
+        2 => {
+            // Scatter: wider fading ring + outer spark dots + inner flash
+            Circle::with_center(center, (V2_CELL_SIZE - 2) as u32)
+                .into_styled(PrimitiveStyle::with_stroke(BUBBLE_POPPING_RING_COLOUR, 2))
+                .draw(display)
+                .unwrap();
+            Circle::with_center(center, 16)
+                .into_styled(PrimitiveStyle::with_fill(BUBBLE_POPPING_FLASH_COLOUR))
+                .draw(display)
+                .unwrap();
+            draw_pop_spark_dots(center, 25, display);
+        }
+        3 => {
+            // Recoil: deflated rim snapping inward
+            Circle::with_center(center, V2_BUBBLE_DIAMETER - 2)
+                .into_styled(PrimitiveStyle::with_stroke(BUBBLE_RIM_COLOUR, 2))
+                .draw(display)
+                .unwrap();
+            draw_bubble_popped(center, display);
+        }
+        _ => {
+            // Settle: final crinkle with subtle outer ripple
+            draw_bubble_popped(center, display);
+            Circle::with_center(center, V2_BUBBLE_DIAMETER - 4)
+                .into_styled(PrimitiveStyle::with_stroke(BUBBLE_POPPED_RIM_COLOUR, 1))
+                .draw(display)
+                .unwrap();
+        }
+    }
+}
+
+fn draw_pop_sparks<D>(center: Point, inner: i32, outer: i32, display: &mut D)
+where
+    D: DrawTarget<Color = Rgb565>,
+    D::Error: core::fmt::Debug,
+{
     let spark_style = PrimitiveStyle::with_stroke(BUBBLE_POPPING_SPARK_COLOUR, 2);
     for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)] {
         let p0 = center + Point::new(dx * inner * 2 / 3, dy * inner * 2 / 3);
         let p1 = center + Point::new(dx * outer * 2 / 3, dy * outer * 2 / 3);
         Line::new(p0, p1)
             .into_styled(spark_style)
+            .draw(display)
+            .unwrap();
+    }
+}
+
+fn draw_pop_spark_dots<D>(center: Point, dist: i32, display: &mut D)
+where
+    D: DrawTarget<Color = Rgb565>,
+    D::Error: core::fmt::Debug,
+{
+    let dot_style = PrimitiveStyle::with_fill(BUBBLE_POPPING_SPARK_COLOUR);
+    for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)] {
+        let pos = center + Point::new(dx * dist * 2 / 3, dy * dist * 2 / 3);
+        Circle::with_center(pos, 5)
+            .into_styled(dot_style)
             .draw(display)
             .unwrap();
     }
