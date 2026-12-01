@@ -7,15 +7,21 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
+use crate::bubble_wrap_ui::DisplayState;
 use crate::config_consts::{
     DISPLAY_SPI_FREQ_MHZ, I2C_FREQ_KHZ, assign_peripherals,
 };
 use crate::hardware_controllers::{
     Axp2101Controller, Co5300DisplayController, StripFramebuffer,
 };
+use crate::state::effect::{Event, TimerEvent};
+use crate::utils::{TimerFuture, timer_future_at};
 use defmt::{error, info};
+use effect_lite::Effect;
 use embassy_executor::Spawner;
-use embassy_time::{Duration, Timer};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
+use embassy_time::{Duration, Instant, Timer};
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 use esp_hal::clock::CpuClock;
 use esp_hal::i2c::master::{Config as I2cConfig, I2c};
@@ -27,15 +33,43 @@ use esp_println as _;
 use static_cell::StaticCell;
 
 #[allow(dead_code)]
+mod bubble_wrap_ui;
+#[allow(dead_code)]
 mod config_consts;
 #[allow(dead_code)]
 mod hardware_controllers;
 #[allow(dead_code)]
 mod round_robin_select;
 #[allow(dead_code)]
+mod state;
+#[allow(dead_code)]
 mod utils;
 
 static STRIP_FB: StaticCell<StripFramebuffer> = StaticCell::new();
+static DISPLAY_SIGNAL: Signal<CriticalSectionRawMutex, DisplayState> = Signal::new();
+
+#[must_use]
+#[derive(Debug, defmt::Format)]
+pub struct StartPopAnimTimer {
+    index: usize,
+    started_at: Instant,
+    next_at: Instant,
+}
+
+impl Effect<()> for StartPopAnimTimer {
+    type Output = TimerFuture<Event>;
+    fn resolve(self, _: ()) -> Self::Output {
+        let StartPopAnimTimer {
+            index,
+            started_at,
+            next_at,
+        } = self;
+        timer_future_at(
+            Event::Timer(TimerEvent::PopAnimStep { index, started_at }),
+            next_at,
+        )
+    }
+}
 
 #[panic_handler]
 fn panic(panic_info: &core::panic::PanicInfo) -> ! {
