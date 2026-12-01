@@ -7,9 +7,11 @@ pub type SharedI2cBus = Mutex<CriticalSectionRawMutex, I2c<'static, esp_hal::Asy
 pub use axp2101::Axp2101Controller;
 pub use co5300_display::{Co5300DisplayController, StripFramebuffer};
 pub use cst9220_touch::Cst9220TouchController;
+pub use es8311_audio::{AUDIO_BUF_BYTES, AudioController, Es8311AudioController, SoundEffect};
 pub use qmi8658_imu::Qmi8658ImuController;
 
 pub mod axp2101;
 pub mod co5300_display;
 pub mod cst9220_touch;
+pub mod es8311_audio;
 pub mod qmi8658_imu;

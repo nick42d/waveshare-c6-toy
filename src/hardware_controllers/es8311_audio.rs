@@ -1,0 +1,201 @@
+use crate::config_consts::ES8311_ADDR;
+use defmt::{info, warn};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
+use embassy_time::{Duration, Timer};
+use esp_hal::dma::DmaTxBuf;
+use esp_hal::i2c::master::I2c;
+use esp_hal::i2s::master::I2sTx;
+
+pub const AUDIO_BUF_BYTES: usize = 8192;
+
+static AUDIO_SIGNAL: Signal<CriticalSectionRawMutex, SoundEffect> = Signal::new();
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, defmt::Format)]
+pub enum SoundEffect {
+    Pop { pitch_seed: u8 },
+    AllPopped,
+    SheetReset,
+}
+
+/// Lightweight handle for resolving `PlaySound` effects from the main event
+/// loop without holding the I2S peripheral directly.
+pub struct AudioController;
+
+impl AudioController {
+    pub fn play(&self, effect: SoundEffect) {
+        AUDIO_SIGNAL.signal(effect);
+    }
+
+    pub fn get_signal(&self) -> &'static Signal<CriticalSectionRawMutex, SoundEffect> {
+        &AUDIO_SIGNAL
+    }
+}
+
+pub struct Es8311AudioController<'a> {
+    i2s_tx: Option<I2sTx<'a, esp_hal::Blocking>>,
+    tx_buf: Option<DmaTxBuf>,
+}
+
+impl<'a> Es8311AudioController<'a> {
+    pub fn new(i2s_tx: I2sTx<'a, esp_hal::Blocking>, tx_buf: DmaTxBuf) -> Self {
+        Self {
+            i2s_tx: Some(i2s_tx),
+            tx_buf: Some(tx_buf),
+        }
+    }
+
+    /// Configure the ES8311 mono DAC over I2C for 16 kHz, 16-bit Philips I2S
+    /// slave playback.
+    pub fn init_codec(i2c: &mut I2c<'_, esp_hal::Blocking>) {
+        // Register sequence for ES8311 16kHz 16-bit I2S slave DAC output (MCLK = 256 * Fs = 4.096MHz).
+        const INIT_SEQ: &[(u8, u8)] = &[
+            (0x00, 0x1F), // Soft reset
+            (0x00, 0x80), // Power on, slave I2S mode
+            (0x01, 0x3F), // Enable all clocks, MCLK from pin
+            (0x02, 0x00), // MCLK pre-divider = 1, mult = 1
+            (0x03, 0x10), // Single-speed mode, fs_mode = 0
+            (0x04, 0x10), // LRCK divider
+            (0x05, 0x00), // ADC/DAC clock div
+            (0x06, 0x03), // BCLK divider
+            (0x07, 0x00), // Tri-state off
+            (0x08, 0xFF), // LRCK divider low
+            (0x09, 0x0C), // SDP IN: 16-bit Philips I2S
+            (0x0D, 0x01), // Power up analog / VMID
+            (0x0E, 0x02), // Enable analog PGA / DAC ref
+            (0x12, 0x00), // Enable DAC
+            (0x13, 0x10), // Route DAC to output driver
+            (0x31, 0x00), // Unmute DAC
+            (0x32, 0xBF), // DAC volume
+        ];
+
+        for &(reg, val) in INIT_SEQ {
+            if let Err(e) = i2c.write(ES8311_ADDR, &[reg, val]) {
+                warn!("ES8311 I2C init write reg {:#04x} failed: {}", reg, e);
+                return;
+            }
+        }
+        info!("ES8311 audio codec initialized");
+    }
+
+    /// Synthesize and stream a sound effect over I2S DMA.
+    pub async fn play(&mut self, effect: SoundEffect) {
+        let (Some(i2s_tx), Some(mut tx_buf)) = (self.i2s_tx.take(), self.tx_buf.take()) else {
+            return;
+        };
+
+        let byte_len = synthesize_pcm(effect, tx_buf.as_mut_slice());
+        tx_buf.set_length(byte_len);
+
+        match i2s_tx.write(tx_buf) {
+            Ok(transfer) => {
+                while !transfer.is_done() {
+                    Timer::after(Duration::from_millis(5)).await;
+                }
+                let (res, returned_tx, returned_buf) = transfer.wait();
+                if let Err(e) = res {
+                    warn!("I2S DMA transfer error: {}", e);
+                }
+                self.i2s_tx = Some(returned_tx);
+                self.tx_buf = Some(returned_buf);
+            }
+            Err((err, returned_tx, returned_buf)) => {
+                warn!("I2S write start error: {}", err);
+                self.i2s_tx = Some(returned_tx);
+                self.tx_buf = Some(returned_buf);
+            }
+        }
+    }
+}
+
+/// 64-sample signed sine lookup table (-32767..=32767).
+const SINE_LUT: [i16; 64] = [
+    0, 3211, 6392, 9511, 12539, 15446, 18204, 20787, 23170, 25329, 27245, 28898, 30273, 31356,
+    32137, 32609, 32767, 32609, 32137, 31356, 30273, 28898, 27245, 25329, 23170, 20787, 18204,
+    15446, 12539, 9511, 6392, 3211, 0, -3211, -6392, -9511, -12539, -15446, -18204, -20787, -23170,
+    -25329, -27245, -28898, -30273, -31356, -32137, -32609, -32767, -32609, -32137, -31356, -30273,
+    -28898, -27245, -25329, -23170, -20787, -18204, -15446, -12539, -9511, -6392, -3211,
+];
+
+fn synthesize_pcm(effect: SoundEffect, out: &mut [u8]) -> usize {
+    let max_frames = out.len() / 4;
+    let frames = match effect {
+        SoundEffect::Pop { pitch_seed } => synth_pop(pitch_seed, out, max_frames.min(800)),
+        SoundEffect::AllPopped => synth_chime(out, max_frames.min(2048)),
+        SoundEffect::SheetReset => synth_rustle(out, max_frames.min(960)),
+    };
+    frames * 4
+}
+
+#[inline]
+fn write_stereo_frame(out: &mut [u8], frame_idx: usize, sample: i16) {
+    let [lo, hi] = sample.to_le_bytes();
+    let base = frame_idx * 4;
+    out[base] = lo;
+    out[base + 1] = hi;
+    out[base + 2] = lo;
+    out[base + 3] = hi;
+}
+
+/// Crisp bubble pop: rapid downward frequency sweep + short air-burst noise.
+fn synth_pop(pitch_seed: u8, out: &mut [u8], frames: usize) -> usize {
+    let mut phase: u32 = 0;
+    let mut noise: u32 = 0xA5A5_1337 ^ ((pitch_seed as u32) << 16);
+    // Start frequency ~550-750 Hz depending on pitch_seed, dropping quickly to ~140 Hz.
+    let start_step: u32 = 140 + ((pitch_seed as u32 & 0x0F) * 4);
+    for i in 0..frames {
+        let env = (frames - i) as i32;
+        let step = 36 + (start_step * (frames - i) as u32) / frames as u32;
+        phase = phase.wrapping_add(step);
+        let tone = SINE_LUT[((phase >> 6) & 63) as usize] as i32;
+
+        noise ^= noise << 13;
+        noise ^= noise >> 17;
+        noise ^= noise << 5;
+        let click = if i < 120 {
+            ((noise as i16) as i32) * (120 - i as i32) / 240
+        } else {
+            0
+        };
+
+        let sample = ((tone * env) / frames as i32 + click) * 3 / 4;
+        write_stereo_frame(out, i, sample.clamp(-32767, 32767) as i16);
+    }
+    frames
+}
+
+/// Ascending 3-note celebratory chime.
+fn synth_chime(out: &mut [u8], frames: usize) -> usize {
+    const NOTE_STEPS: [u32; 3] = [134, 169, 201]; // ~523 Hz, ~659 Hz, ~784 Hz
+    let note_len = frames / 3;
+    let mut phase: u32 = 0;
+    for i in 0..frames {
+        let note_idx = (i / note_len).min(2);
+        let local_i = i - note_idx * note_len;
+        let env = (note_len - local_i) as i32;
+        phase = phase.wrapping_add(NOTE_STEPS[note_idx]);
+        let tone = SINE_LUT[((phase >> 6) & 63) as usize] as i32;
+        let sample = (tone * env) / (note_len as i32 * 2);
+        write_stereo_frame(out, i, sample.clamp(-32767, 32767) as i16);
+    }
+    frames
+}
+
+/// Soft plastic sheet rustle on reset.
+fn synth_rustle(out: &mut [u8], frames: usize) -> usize {
+    let mut noise: u32 = 0x5A3C_9911;
+    let mut prev: i32 = 0;
+    for i in 0..frames {
+        noise ^= noise << 13;
+        noise ^= noise >> 17;
+        noise ^= noise << 5;
+        let raw = ((noise as i16) as i32) / 4;
+        // High-pass-ish difference for crisp plastic crinkle
+        let crisp = raw - prev;
+        prev = raw;
+        let env = (frames - i) as i32;
+        let sample = (crisp * env) / (frames as i32 * 2);
+        write_stereo_frame(out, i, sample.clamp(-32767, 32767) as i16);
+    }
+    frames
+}
