@@ -4,17 +4,20 @@ use embedded_graphics::{
     prelude::{RgbColor, WebColors},
 };
 use esp_hal::peripherals::{
-    FROM_CPU_INTR0, GPIO0, GPIO1, GPIO2, GPIO3, GPIO4, GPIO5, GPIO7, GPIO8, GPIO11, GPIO15, I2C0,
-    RNG, SPI2, TIMG0,
+    DMA_CH0, FROM_CPU_INTR0, GPIO0, GPIO1, GPIO2, GPIO3, GPIO4, GPIO5, GPIO7, GPIO8, GPIO10,
+    GPIO11, GPIO15, GPIO19, GPIO20, GPIO22, GPIO23, I2C0, I2S0, RNG, SPI2, TIMG0,
 };
 
 // Hardware addresses and bus speeds
 pub const AXP2101_ADDR: u8 = 0x34;
 pub const CST9220_ADDR: u8 = 0x5A;
+pub const ES8311_ADDR: u8 = 0x18;
+pub const QMI8658_ADDR: u8 = 0x6B;
 pub const DISPLAY_W: u16 = 480;
 pub const DISPLAY_H: u16 = 480;
 pub const DISPLAY_SPI_FREQ_MHZ: u32 = 40;
 pub const I2C_FREQ_KHZ: u32 = 400;
+pub const AUDIO_SAMPLE_RATE_HZ: u32 = 16_000;
 
 // Bubble wrap grid and header layout (even-aligned for CO5300)
 pub const GRID_COLS: usize = 5;
@@ -22,25 +25,45 @@ pub const GRID_ROWS: usize = 5;
 pub const TOTAL_BUBBLES: usize = GRID_COLS * GRID_ROWS;
 pub const GRID_ORIGIN_X: i32 = 50;
 pub const GRID_ORIGIN_Y: i32 = 76;
+pub const DEFAULT_SHEET_ORIGIN_X: i32 = 64;
+pub const DEFAULT_SHEET_ORIGIN_Y: i32 = 100;
+pub const SHEET_PADDING: i32 = 14;
+pub const SHEET_MIN_X: i32 = 24;
+pub const SHEET_MAX_X: i32 = 96;
+pub const SHEET_MIN_Y: i32 = 76;
+pub const SHEET_MAX_Y: i32 = 136;
 pub const CELL_SIZE: i32 = 76;
+pub const V2_CELL_SIZE: i32 = 64;
 pub const BUBBLE_DIAMETER: u32 = 62;
+pub const V2_BUBBLE_DIAMETER: u32 = 52;
 pub const HEADER_H: u32 = 64;
 
-// Timing and brightness
-pub const POP_ANIM_STEPS: u8 = 2;
-pub const POP_ANIM_STEP_DUR: Duration = Duration::from_millis(60);
+// Timing, IMU, and brightness
+pub const POP_ANIM_STEPS: u8 = 5;
+pub const POP_ANIM_STEP_DUR: Duration = Duration::from_millis(75);
 pub const DISPLAY_BRIGHTNESS_ON: u8 = 0xFF;
 pub const TOUCH_POLL_INTERVAL: Duration = Duration::from_millis(20);
+pub const BUTTON_DEBOUNCE_DUR: Duration = Duration::from_millis(50);
+pub const SHAKE_POLL_INTERVAL: Duration = Duration::from_millis(50);
+pub const SHAKE_COOLDOWN_DUR: Duration = Duration::from_millis(1000);
+// 2.3g threshold at +/-8g (4096 LSB/g): (4096 * 23 / 10)^2 = 9420^2
+pub const SHAKE_MAG_SQ_THRESHOLD: i64 = (4096 * 23 / 10) * (4096 * 23 / 10);
 
 // Colour palette
 pub const BACKGROUND_COLOUR: Rgb565 = Rgb565::new(2, 5, 4);
+pub const SHEET_BG_COLOUR: Rgb565 = Rgb565::new(4, 12, 11);
+pub const SHEET_BORDER_COLOUR: Rgb565 = Rgb565::new(10, 28, 25);
 pub const HEADER_BG_COLOUR: Rgb565 = Rgb565::new(3, 8, 6);
 pub const HEADER_TEXT_COLOUR: Rgb565 = Rgb565::WHITE;
 pub const HEADER_ACCENT_COLOUR: Rgb565 = Rgb565::CSS_AQUAMARINE;
+pub const SPEAKER_ON_COLOUR: Rgb565 = Rgb565::CSS_AQUAMARINE;
+pub const SPEAKER_OFF_COLOUR: Rgb565 = Rgb565::CSS_TOMATO;
 pub const BUBBLE_FILL_COLOUR: Rgb565 = Rgb565::new(6, 26, 24);
+pub const BUBBLE_CORE_COLOUR: Rgb565 = Rgb565::new(9, 34, 30);
 pub const BUBBLE_RIM_COLOUR: Rgb565 = Rgb565::CSS_CYAN;
-pub const BUBBLE_SHADOW_COLOUR: Rgb565 = Rgb565::new(3, 14, 14);
+pub const BUBBLE_SHADOW_COLOUR: Rgb565 = Rgb565::new(2, 8, 8);
 pub const BUBBLE_HIGHLIGHT_COLOUR: Rgb565 = Rgb565::WHITE;
+pub const BUBBLE_POPPING_FLASH_COLOUR: Rgb565 = Rgb565::CSS_LIGHT_CYAN;
 pub const BUBBLE_POPPING_RING_COLOUR: Rgb565 = Rgb565::CSS_LIGHT_CYAN;
 pub const BUBBLE_POPPING_SPARK_COLOUR: Rgb565 = Rgb565::WHITE;
 pub const BUBBLE_POPPED_FILL_COLOUR: Rgb565 = Rgb565::new(3, 9, 8);
@@ -54,6 +77,8 @@ pub struct WaveshareC6Peripherals {
     pub from_cpu_intr0: FROM_CPU_INTR0<'static>,
     pub i2c0: I2C0<'static>,
     pub spi2: SPI2<'static>,
+    pub i2s0: I2S0<'static>,
+    pub dma_ch0: DMA_CH0<'static>,
     pub rng: RNG<'static>,
 
     pub lcd_sck_pin: GPIO0<'static>,
@@ -66,7 +91,13 @@ pub struct WaveshareC6Peripherals {
     pub tp_int_pin: GPIO5<'static>,
     pub i2c_scl_pin: GPIO7<'static>,
     pub i2c_sda_pin: GPIO8<'static>,
+    pub key_btn_pin: GPIO10<'static>,
     pub tp_rst_pin: GPIO11<'static>,
+
+    pub i2s_mclk_pin: GPIO19<'static>,
+    pub i2s_bclk_pin: GPIO20<'static>,
+    pub i2s_ws_pin: GPIO22<'static>,
+    pub i2s_dout_pin: GPIO23<'static>,
 }
 
 pub const fn assign_peripherals(
@@ -77,6 +108,8 @@ pub const fn assign_peripherals(
         from_cpu_intr0: peripherals.FROM_CPU_INTR0,
         i2c0: peripherals.I2C0,
         spi2: peripherals.SPI2,
+        i2s0: peripherals.I2S0,
+        dma_ch0: peripherals.DMA_CH0,
         rng: peripherals.RNG,
         lcd_sck_pin: peripherals.GPIO0,
         lcd_sio0_pin: peripherals.GPIO1,
@@ -87,6 +120,11 @@ pub const fn assign_peripherals(
         tp_int_pin: peripherals.GPIO5,
         i2c_scl_pin: peripherals.GPIO7,
         i2c_sda_pin: peripherals.GPIO8,
+        key_btn_pin: peripherals.GPIO10,
         tp_rst_pin: peripherals.GPIO11,
+        i2s_mclk_pin: peripherals.GPIO19,
+        i2s_bclk_pin: peripherals.GPIO20,
+        i2s_ws_pin: peripherals.GPIO22,
+        i2s_dout_pin: peripherals.GPIO23,
     }
 }
