@@ -46,6 +46,8 @@ pub struct State {
     pub sheet_origin: SheetOrigin,
     rng_state: u32,
     pub round_started_at: Option<Instant>,
+    pub last_pop_at: Option<Instant>,
+    pub combo_count: u8,
     pub last_clear_ms: Option<u32>,
     pub best_clear_ms: Option<u32>,
     pub is_new_best: bool,
@@ -66,6 +68,8 @@ impl State {
             sheet_origin,
             rng_state,
             round_started_at: None,
+            last_pop_at: None,
+            combo_count: 0,
             last_clear_ms: None,
             best_clear_ms: None,
             is_new_best: false,
@@ -91,6 +95,8 @@ impl State {
         self.bubbles = [BubbleState::Unpopped; TOTAL_BUBBLES];
         self.sheet_origin = Self::random_sheet_origin_from(&mut self.rng_state);
         self.round_started_at = None;
+        self.last_pop_at = None;
+        self.combo_count = 0;
         self.is_new_best = false;
         self.screen_shown = ScreenShown::Playing;
     }

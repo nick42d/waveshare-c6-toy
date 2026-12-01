@@ -1,7 +1,7 @@
 use crate::{
     PlaySound, StartPopAnimTimer,
     bubble_wrap_ui::hit_test_bubble,
-    config_consts::{POP_ANIM_STEP_DUR, POP_ANIM_STEPS},
+    config_consts::{COMBO_WINDOW, MAX_COMBO, POP_ANIM_STEP_DUR, POP_ANIM_STEPS},
     hardware_controllers::{BatteryInfo, SoundEffect},
     state::{BubbleState, ScreenShown, State},
 };
@@ -49,7 +49,10 @@ impl Effect<&mut State> for Event {
             Event::Button(ButtonEvent::SoundToggle) => {
                 state.sound_enabled = !state.sound_enabled;
                 if state.sound_enabled {
-                    sound_effect = Some(PlaySound(SoundEffect::Pop { pitch_seed: 7 }));
+                    sound_effect = Some(PlaySound(SoundEffect::Pop {
+                        pitch_seed: 7,
+                        combo: 0,
+                    }));
                 }
             }
             Event::Imu(ImuEvent::Shaken) => {
@@ -68,6 +71,15 @@ impl Effect<&mut State> for Event {
                         if state.round_started_at.is_none() {
                             state.round_started_at = Some(now);
                         }
+                        if state
+                            .last_pop_at
+                            .is_some_and(|prev| now.saturating_duration_since(prev) <= COMBO_WINDOW)
+                        {
+                            state.combo_count = (state.combo_count + 1).min(MAX_COMBO);
+                        } else {
+                            state.combo_count = 0;
+                        }
+                        state.last_pop_at = Some(now);
                         state.bubbles[index] = BubbleState::Popping {
                             step: 0,
                             started_at: now,
@@ -76,7 +88,10 @@ impl Effect<&mut State> for Event {
                         if state.sound_enabled {
                             let pitch_seed = ((state.total_popped as u8).wrapping_mul(5))
                                 .wrapping_add(index as u8);
-                            sound_effect = Some(PlaySound(SoundEffect::Pop { pitch_seed }));
+                            sound_effect = Some(PlaySound(SoundEffect::Pop {
+                                pitch_seed,
+                                combo: state.combo_count,
+                            }));
                         }
                         pop_anim_effect = Some(StartPopAnimTimer {
                             index,

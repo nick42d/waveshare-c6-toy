@@ -13,7 +13,7 @@ static AUDIO_SIGNAL: Signal<CriticalSectionRawMutex, SoundEffect> = Signal::new(
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, defmt::Format)]
 pub enum SoundEffect {
-    Pop { pitch_seed: u8 },
+    Pop { pitch_seed: u8, combo: u8 },
     AllPopped,
     SheetReset,
 }
@@ -120,7 +120,9 @@ const SINE_LUT: [i16; 64] = [
 fn synthesize_pcm(effect: SoundEffect, out: &mut [u8]) -> usize {
     let max_frames = out.len() / 4;
     let frames = match effect {
-        SoundEffect::Pop { pitch_seed } => synth_pop(pitch_seed, out, max_frames.min(800)),
+        SoundEffect::Pop { pitch_seed, combo } => {
+            synth_pop(pitch_seed, combo, out, max_frames.min(800))
+        }
         SoundEffect::AllPopped => synth_chime(out, max_frames.min(2048)),
         SoundEffect::SheetReset => synth_rustle(out, max_frames.min(960)),
     };
@@ -138,14 +140,15 @@ fn write_stereo_frame(out: &mut [u8], frame_idx: usize, sample: i16) {
 }
 
 /// Crisp bubble pop: rapid downward frequency sweep + short air-burst noise.
-fn synth_pop(pitch_seed: u8, out: &mut [u8], frames: usize) -> usize {
+fn synth_pop(pitch_seed: u8, combo: u8, out: &mut [u8], frames: usize) -> usize {
     let mut phase: u32 = 0;
     let mut noise: u32 = 0xA5A5_1337 ^ ((pitch_seed as u32) << 16);
-    // Start frequency ~550-750 Hz depending on pitch_seed, dropping quickly to ~140 Hz.
-    let start_step: u32 = 140 + ((pitch_seed as u32 & 0x0F) * 4);
+    // Start frequency rises with rapid pop combo for a musical cascade.
+    let start_step: u32 = 140 + ((pitch_seed as u32 & 0x0F) * 4) + (combo as u32 * 8);
+    let end_step: u32 = 36 + (combo as u32 * 3);
     for i in 0..frames {
         let env = (frames - i) as i32;
-        let step = 36 + (start_step * (frames - i) as u32) / frames as u32;
+        let step = end_step + (start_step * (frames - i) as u32) / frames as u32;
         phase = phase.wrapping_add(step);
         let tone = SINE_LUT[((phase >> 6) & 63) as usize] as i32;
 
