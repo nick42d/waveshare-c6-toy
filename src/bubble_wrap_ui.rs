@@ -3,9 +3,9 @@ use crate::config_consts::{
     BUBBLE_CORE_COLOUR, BUBBLE_FILL_COLOUR, BUBBLE_HIGHLIGHT_COLOUR, BUBBLE_POPPED_FILL_COLOUR,
     BUBBLE_POPPED_RIM_COLOUR, BUBBLE_POPPING_FLASH_COLOUR, BUBBLE_POPPING_RING_COLOUR,
     BUBBLE_POPPING_SPARK_COLOUR, BUBBLE_RIM_COLOUR, BUBBLE_SHADOW_COLOUR, CELEBRATION_TEXT_COLOUR,
-    DISPLAY_H, DISPLAY_W, FULL_BUBBLE_DIAMETER, FULL_CELL_SIZE, FULL_GRID_COLS, FULL_ROW_STEP,
-    HEADER_ACCENT_COLOUR, HEADER_BG_COLOUR, HEADER_H, HEADER_TEXT_COLOUR, MAX_BUBBLES,
-    SHEET_BG_COLOUR, SPEAKER_OFF_COLOUR, SPEAKER_ON_COLOUR,
+    CONFETTI_COLOURS, DISPLAY_H, DISPLAY_W, FULL_BUBBLE_DIAMETER, FULL_CELL_SIZE, FULL_GRID_COLS,
+    FULL_ROW_STEP, HEADER_ACCENT_COLOUR, HEADER_BG_COLOUR, HEADER_H, HEADER_TEXT_COLOUR,
+    MAX_BUBBLES, SHEET_BG_COLOUR, SPEAKER_OFF_COLOUR, SPEAKER_ON_COLOUR,
 };
 use crate::hardware_controllers::BatteryInfo;
 use core::fmt::Write;
@@ -14,7 +14,8 @@ use embedded_graphics::{
     pixelcolor::Rgb565,
     prelude::*,
     primitives::{
-        Arc, Circle, Ellipse, Line, PrimitiveStyle, PrimitiveStyleBuilder, Rectangle, Triangle,
+        Arc, Circle, Ellipse, Line, PrimitiveStyle, PrimitiveStyleBuilder, Rectangle,
+        RoundedRectangle, Triangle,
     },
     text::{Alignment, Text},
 };
@@ -740,6 +741,68 @@ where
         .unwrap();
 }
 
+fn draw_confetti<D>(display: &mut D)
+where
+    D: DrawTarget<Color = Rgb565>,
+    D::Error: core::fmt::Debug,
+{
+    const SPOTS: [(i32, i32, u32); 16] = [
+        (36, 38, 8),
+        (96, 52, 6),
+        (164, 34, 9),
+        (242, 46, 7),
+        (318, 36, 8),
+        (392, 50, 7),
+        (444, 42, 9),
+        (26, 150, 7),
+        (454, 168, 8),
+        (28, 286, 8),
+        (452, 294, 7),
+        (44, 424, 9),
+        (124, 438, 7),
+        (238, 430, 8),
+        (348, 440, 7),
+        (430, 422, 9),
+    ];
+    for (idx, &(x, y, size)) in SPOTS.iter().enumerate() {
+        let colour = CONFETTI_COLOURS[idx % CONFETTI_COLOURS.len()];
+        if idx % 2 == 0 {
+            Circle::with_center(Point::new(x, y), size)
+                .into_styled(PrimitiveStyle::with_fill(colour))
+                .draw(display)
+                .unwrap();
+        } else {
+            Rectangle::with_center(Point::new(x, y), Size::new(size + 3, size))
+                .into_styled(PrimitiveStyle::with_fill(colour))
+                .draw(display)
+                .unwrap();
+        }
+    }
+}
+
+fn draw_all_popped_card<D>(display: &mut D)
+where
+    D: DrawTarget<Color = Rgb565>,
+    D::Error: core::fmt::Debug,
+{
+    let outer = Rectangle::new(Point::new(50, 96), Size::new(380, 288));
+    let outer_style = PrimitiveStyleBuilder::new()
+        .fill_color(HEADER_BG_COLOUR)
+        .stroke_color(BUBBLE_RIM_COLOUR)
+        .stroke_width(3)
+        .build();
+    RoundedRectangle::with_equal_corners(outer, Size::new(18, 18))
+        .into_styled(outer_style)
+        .draw(display)
+        .unwrap();
+
+    let inner = Rectangle::new(Point::new(56, 102), Size::new(368, 276));
+    RoundedRectangle::with_equal_corners(inner, Size::new(14, 14))
+        .into_styled(PrimitiveStyle::with_stroke(HEADER_ACCENT_COLOUR, 1))
+        .draw(display)
+        .unwrap();
+}
+
 pub fn draw_all_popped_screen<D>(
     sheets_popped: u32,
     total_popped: u32,
@@ -752,18 +815,14 @@ pub fn draw_all_popped_screen<D>(
     D::Error: core::fmt::Debug,
 {
     display.clear(BACKGROUND_COLOUR).unwrap();
+    draw_confetti(display);
+    draw_all_popped_card(display);
 
     let cx = DISPLAY_W as i32 / 2;
-    let cy = DISPLAY_H as i32 / 2;
-
-    Circle::with_center(Point::new(cx, cy - 10), 320)
-        .into_styled(PrimitiveStyle::with_stroke(BUBBLE_RIM_COLOUR, 3))
-        .draw(display)
-        .unwrap();
 
     draw_centered_line(
         "ALL POPPED!",
-        Point::new(cx, cy - 76),
+        Point::new(cx, 140),
         CELEBRATION_TEXT_COLOUR,
         display,
     );
@@ -773,7 +832,7 @@ pub fn draw_all_popped_screen<D>(
         let secs = ms / 1000;
         let hundredths = (ms % 1000) / 10;
         core::write!(&mut line_buf, "Time: {}.{:02}s", secs, hundredths).unwrap();
-        draw_centered_line(&line_buf, Point::new(cx, cy - 38), HEADER_TEXT_COLOUR, display);
+        draw_centered_line(&line_buf, Point::new(cx, 182), HEADER_TEXT_COLOUR, display);
     }
 
     if let Some(best_ms) = best_clear_ms {
@@ -786,13 +845,13 @@ pub fn draw_all_popped_screen<D>(
         } else {
             HEADER_ACCENT_COLOUR
         };
-        draw_centered_line(&line_buf, Point::new(cx, cy - 10), best_colour, display);
+        draw_centered_line(&line_buf, Point::new(cx, 212), best_colour, display);
     }
 
     if is_new_best {
         draw_centered_line(
             "NEW BEST!",
-            Point::new(cx, cy + 16),
+            Point::new(cx, 242),
             CELEBRATION_TEXT_COLOUR,
             display,
         );
@@ -800,11 +859,11 @@ pub fn draw_all_popped_screen<D>(
 
     line_buf.clear();
     core::write!(&mut line_buf, "Sheets: {}  Pops: {}", sheets_popped, total_popped).unwrap();
-    draw_centered_line(&line_buf, Point::new(cx, cy + 52), HEADER_TEXT_COLOUR, display);
+    draw_centered_line(&line_buf, Point::new(cx, 286), HEADER_TEXT_COLOUR, display);
 
     draw_centered_line(
         "Shake to reset",
-        Point::new(cx, cy + 92),
+        Point::new(cx, 338),
         HEADER_ACCENT_COLOUR,
         display,
     );
