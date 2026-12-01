@@ -24,6 +24,7 @@ pub enum BubbleVisual {
     Unpopped,
     Popping(u8),
     Popped,
+    Inflating(u8),
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug, defmt::Format)]
@@ -415,6 +416,57 @@ fn draw_bubble_at<D>(
         BubbleVisual::Unpopped => draw_bubble_unpopped(center, seed, tilt_x, tilt_y, display),
         BubbleVisual::Popping(step) => draw_bubble_popping(center, seed, step, display),
         BubbleVisual::Popped => draw_bubble_popped(center, seed, display),
+        BubbleVisual::Inflating(step) => draw_bubble_inflating(center, step, display),
+    }
+}
+
+fn draw_bubble_inflating<D>(center: Point, step: u8, display: &mut D)
+where
+    D: DrawTarget<Color = Rgb565>,
+    D::Error: core::fmt::Debug,
+{
+    match step {
+        0 => {
+            let style = PrimitiveStyleBuilder::new()
+                .fill_color(BUBBLE_FILL_COLOUR)
+                .stroke_color(BUBBLE_RIM_COLOUR)
+                .stroke_width(1)
+                .build();
+            Circle::with_center(center, 22)
+                .into_styled(style)
+                .draw(display)
+                .unwrap();
+        }
+        1 => {
+            let style = PrimitiveStyleBuilder::new()
+                .fill_color(BUBBLE_FILL_COLOUR)
+                .stroke_color(BUBBLE_RIM_COLOUR)
+                .stroke_width(2)
+                .build();
+            Circle::with_center(center, 42)
+                .into_styled(style)
+                .draw(display)
+                .unwrap();
+            Circle::with_center(center + Point::new(-2, -2), 26)
+                .into_styled(PrimitiveStyle::with_fill(BUBBLE_CORE_COLOUR))
+                .draw(display)
+                .unwrap();
+        }
+        _ => {
+            let style = PrimitiveStyleBuilder::new()
+                .fill_color(BUBBLE_CORE_COLOUR)
+                .stroke_color(BUBBLE_HIGHLIGHT_COLOUR)
+                .stroke_width(2)
+                .build();
+            Circle::with_center(center, FULL_BUBBLE_DIAMETER + 4)
+                .into_styled(style)
+                .draw(display)
+                .unwrap();
+            Circle::with_center(center + Point::new(-5, -5), 11)
+                .into_styled(PrimitiveStyle::with_fill(BUBBLE_HIGHLIGHT_COLOUR))
+                .draw(display)
+                .unwrap();
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 use crate::{
     DISPLAY_SIGNAL,
     bubble_wrap_ui::{BubbleVisual, CropOffset, DisplayState, is_bubble_playable},
-    config_consts::{FULL_CELL_SIZE, FULL_ROW_STEP, MAX_BUBBLES},
+    config_consts::{FULL_CELL_SIZE, FULL_GRID_COLS, FULL_GRID_ROWS, FULL_ROW_STEP, MAX_BUBBLES},
     hardware_controllers::BatteryInfo,
 };
 use embassy_time::Instant;
@@ -33,6 +33,7 @@ pub struct State {
     pub tilt_y: i8,
     pub crop: CropOffset,
     pub sheet_gen: u32,
+    pub reset_wave_row: Option<u8>,
     rng_state: u32,
     pub round_started_at: Option<Instant>,
     pub last_pop_at: Option<Instant>,
@@ -59,6 +60,7 @@ impl State {
             tilt_y: 0,
             crop,
             sheet_gen: rng_state,
+            reset_wave_row: None,
             rng_state,
             round_started_at: None,
             last_pop_at: None,
@@ -104,7 +106,11 @@ impl State {
     }
 
     pub fn reset_sheet(&mut self) {
-        self.bubbles = [BubbleVisual::Unpopped; MAX_BUBBLES];
+        self.bubbles = [BubbleVisual::Popped; MAX_BUBBLES];
+        for b in &mut self.bubbles[..FULL_GRID_COLS] {
+            *b = BubbleVisual::Inflating(0);
+        }
+        self.reset_wave_row = Some(1);
         self.active_pops = [None; 8];
         self.crop = Self::random_crop_from(&mut self.rng_state);
         self.sheet_gen = self.rng_state;
@@ -113,6 +119,34 @@ impl State {
         self.combo_count = 0;
         self.is_new_best = false;
         self.screen_shown = ScreenShown::Playing;
+    }
+
+    pub fn advance_reset_wave(&mut self) -> bool {
+        for b in &mut self.bubbles {
+            *b = match *b {
+                BubbleVisual::Inflating(0) => BubbleVisual::Inflating(1),
+                BubbleVisual::Inflating(1) => BubbleVisual::Inflating(2),
+                BubbleVisual::Inflating(_) => BubbleVisual::Unpopped,
+                other => other,
+            };
+        }
+        if let Some(row) = self.reset_wave_row {
+            let start = row as usize * FULL_GRID_COLS;
+            let end = (start + FULL_GRID_COLS).min(MAX_BUBBLES);
+            for b in &mut self.bubbles[start..end] {
+                *b = BubbleVisual::Inflating(0);
+            }
+            self.reset_wave_row = if row + 1 < FULL_GRID_ROWS as u8 {
+                Some(row + 1)
+            } else {
+                None
+            };
+        }
+        self.reset_wave_row.is_some()
+            || self
+                .bubbles
+                .iter()
+                .any(|b| matches!(b, BubbleVisual::Inflating(_)))
     }
 
     pub fn to_display_state(&self) -> DisplayState {

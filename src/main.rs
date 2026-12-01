@@ -9,7 +9,8 @@
 
 use crate::bubble_wrap_ui::DisplayState;
 use crate::config_consts::{
-    AUDIO_SAMPLE_RATE_HZ, DISPLAY_SPI_FREQ_MHZ, I2C_FREQ_KHZ, assign_peripherals,
+    AUDIO_SAMPLE_RATE_HZ, DISPLAY_SPI_FREQ_MHZ, I2C_FREQ_KHZ, RESET_WAVE_STEP_DUR,
+    assign_peripherals,
 };
 use crate::hardware_controllers::{
     AUDIO_BUF_BYTES, AudioController, Axp2101Controller, Es8311AudioController, SPI_DMA_TX_BYTES,
@@ -22,7 +23,7 @@ use crate::tasks::{
     audio_manager, battery_monitor, display_manager, imu_manager, sound_button_manager,
     touch_manager,
 };
-use crate::utils::{TimerFuture, timer_future_at};
+use crate::utils::{TimerFuture, timer_future_at, timer_future_in};
 use defmt::{debug, error, info};
 use effect_lite::Effect;
 use embassy_executor::Spawner;
@@ -229,23 +230,33 @@ impl Effect<&AudioController> for PlaySound {
 
 #[must_use]
 #[derive(Debug, defmt::Format)]
-pub struct StartPopAnimTimer {
-    index: usize,
-    started_at: Instant,
-    next_at: Instant,
+pub enum StartTimerEffect {
+    PopAnim {
+        index: usize,
+        started_at: Instant,
+        next_at: Instant,
+    },
+    ResetAnim {
+        sheet_gen: u32,
+    },
 }
 
-impl Effect<()> for StartPopAnimTimer {
+impl Effect<()> for StartTimerEffect {
     type Output = TimerFuture<Event>;
     fn resolve(self, _: ()) -> Self::Output {
-        let StartPopAnimTimer {
-            index,
-            started_at,
-            next_at,
-        } = self;
-        timer_future_at(
-            Event::Timer(TimerEvent::PopAnimStep { index, started_at }),
-            next_at,
-        )
+        match self {
+            StartTimerEffect::PopAnim {
+                index,
+                started_at,
+                next_at,
+            } => timer_future_at(
+                Event::Timer(TimerEvent::PopAnimStep { index, started_at }),
+                next_at,
+            ),
+            StartTimerEffect::ResetAnim { sheet_gen } => timer_future_in(
+                Event::Timer(TimerEvent::ResetAnimStep { sheet_gen }),
+                RESET_WAVE_STEP_DUR,
+            ),
+        }
     }
 }

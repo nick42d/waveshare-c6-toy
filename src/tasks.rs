@@ -3,7 +3,7 @@ use crate::bubble_wrap_ui::{
     playfield_rect,
 };
 use crate::config_consts::{
-    BATTERY_POLL_INTERVAL, BUTTON_DEBOUNCE_DUR, SHAKE_COOLDOWN_DUR, SHAKE_POLL_INTERVAL,
+    BATTERY_POLL_INTERVAL, BUTTON_DEBOUNCE_DUR, DISPLAY_W, SHAKE_COOLDOWN_DUR, SHAKE_POLL_INTERVAL,
     TILT_HYSTERESIS_LSB, TILT_STEP_LSB, TILT_UPDATE_INTERVAL, TOUCH_POLL_INTERVAL,
 };
 use crate::hardware_controllers::{
@@ -116,29 +116,16 @@ async fn render_frame(
                     })
                     .await;
             } else {
-                for (i, (prev, curr)) in prev_bubbles.iter().zip(bubbles.iter()).enumerate() {
-                    if prev != curr {
-                        let cell = bubble_cell_rect(*crop, i).intersection(&playfield_rect());
-                        let padded = embedded_graphics::primitives::Rectangle::new(
-                            cell.top_left - embedded_graphics::prelude::Point::new(2, 2),
-                            cell.size + embedded_graphics::prelude::Size::new(4, 4),
-                        );
-                        display
-                            .draw_region(cell, |target| {
-                                let clip = padded.intersection(&target.strip_rect());
-                                draw_playfield(
-                                    *crop,
-                                    bubbles,
-                                    *sheet_gen,
-                                    *tilt_x,
-                                    *tilt_y,
-                                    clip,
-                                    target,
-                                );
-                            })
-                            .await;
-                    }
-                }
+                render_changed_bubbles(
+                    display,
+                    *crop,
+                    prev_bubbles,
+                    bubbles,
+                    *sheet_gen,
+                    *tilt_x,
+                    *tilt_y,
+                )
+                .await;
             }
         }
         _ => {
@@ -148,6 +135,60 @@ async fn render_frame(
                     draw(next_frame, clip, target);
                 })
                 .await;
+        }
+    }
+}
+
+async fn render_changed_bubbles(
+    display: &mut Co5300DisplayController<'_>,
+    crop: crate::bubble_wrap_ui::CropOffset,
+    prev_bubbles: &[BubbleVisual; crate::config_consts::MAX_BUBBLES],
+    bubbles: &[BubbleVisual; crate::config_consts::MAX_BUBBLES],
+    sheet_gen: u32,
+    tilt_x: i8,
+    tilt_y: i8,
+) {
+    let mut changed_count = 0usize;
+    let mut min_y = i32::MAX;
+    let mut max_y = i32::MIN;
+    for (i, (prev, curr)) in prev_bubbles.iter().zip(bubbles.iter()).enumerate() {
+        if prev != curr {
+            changed_count += 1;
+            let cell = bubble_cell_rect(crop, i);
+            min_y = min_y.min(cell.top_left.y);
+            max_y = max_y.max(cell.top_left.y + cell.size.height as i32 - 1);
+        }
+    }
+    if changed_count > 2 {
+        let band = embedded_graphics::primitives::Rectangle::new(
+            embedded_graphics::prelude::Point::new(0, min_y),
+            embedded_graphics::prelude::Size::new(
+                DISPLAY_W as u32,
+                (max_y - min_y + 1).max(0) as u32,
+            ),
+        )
+        .intersection(&playfield_rect());
+        display
+            .draw_region(band, |target| {
+                let clip = target.strip_rect();
+                draw_playfield(crop, bubbles, sheet_gen, tilt_x, tilt_y, clip, target);
+            })
+            .await;
+    } else if changed_count > 0 {
+        for (i, (prev, curr)) in prev_bubbles.iter().zip(bubbles.iter()).enumerate() {
+            if prev != curr {
+                let cell = bubble_cell_rect(crop, i).intersection(&playfield_rect());
+                let padded = embedded_graphics::primitives::Rectangle::new(
+                    cell.top_left - embedded_graphics::prelude::Point::new(2, 2),
+                    cell.size + embedded_graphics::prelude::Size::new(4, 4),
+                );
+                display
+                    .draw_region(cell, |target| {
+                        let clip = padded.intersection(&target.strip_rect());
+                        draw_playfield(crop, bubbles, sheet_gen, tilt_x, tilt_y, clip, target);
+                    })
+                    .await;
+            }
         }
     }
 }

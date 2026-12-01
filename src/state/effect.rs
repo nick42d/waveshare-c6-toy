@@ -1,5 +1,5 @@
 use crate::{
-    PlaySound, StartPopAnimTimer,
+    PlaySound, StartTimerEffect,
     bubble_wrap_ui::{BubbleVisual, hit_test_bubble},
     config_consts::{COMBO_WINDOW, MAX_COMBO, POP_ANIM_STEP_DUR, POP_ANIM_STEPS},
     hardware_controllers::{BatteryInfo, SoundEffect},
@@ -37,13 +37,14 @@ pub enum ImuEvent {
 #[derive(Copy, Clone, Debug, defmt::Format)]
 pub enum TimerEvent {
     PopAnimStep { index: usize, started_at: Instant },
+    ResetAnimStep { sheet_gen: u32 },
 }
 
 impl Effect<&mut State> for Event {
-    type Output = (Option<StartPopAnimTimer>, Option<PlaySound>);
+    type Output = (Option<StartTimerEffect>, Option<PlaySound>);
 
     fn resolve(self, state: &mut State) -> Self::Output {
-        let mut pop_anim_effect = None;
+        let mut timer_effect = None;
         let mut sound_effect = None;
 
         match self {
@@ -58,6 +59,9 @@ impl Effect<&mut State> for Event {
             }
             Event::Imu(ImuEvent::Shaken) => {
                 state.reset_sheet();
+                timer_effect = Some(StartTimerEffect::ResetAnim {
+                    sheet_gen: state.sheet_gen,
+                });
                 if state.sound_enabled {
                     sound_effect = Some(PlaySound(SoundEffect::SheetReset));
                 }
@@ -100,7 +104,7 @@ impl Effect<&mut State> for Event {
                                 combo: state.combo_count,
                             }));
                         }
-                        pop_anim_effect = Some(StartPopAnimTimer {
+                        timer_effect = Some(StartTimerEffect::PopAnim {
                             index,
                             started_at: now,
                             next_at: now + POP_ANIM_STEP_DUR,
@@ -113,11 +117,16 @@ impl Effect<&mut State> for Event {
                 state.battery = Some(info);
             }
             Event::Timer(TimerEvent::PopAnimStep { index, started_at }) => {
-                (pop_anim_effect, sound_effect) = resolve_pop_anim_step(index, started_at, state);
+                (timer_effect, sound_effect) = resolve_pop_anim_step(index, started_at, state);
+            }
+            Event::Timer(TimerEvent::ResetAnimStep { sheet_gen }) => {
+                if sheet_gen == state.sheet_gen && state.advance_reset_wave() {
+                    timer_effect = Some(StartTimerEffect::ResetAnim { sheet_gen });
+                }
             }
         }
 
-        (pop_anim_effect, sound_effect)
+        (timer_effect, sound_effect)
     }
 }
 
@@ -125,7 +134,7 @@ fn resolve_pop_anim_step(
     index: usize,
     started_at: Instant,
     state: &mut State,
-) -> (Option<StartPopAnimTimer>, Option<PlaySound>) {
+) -> (Option<StartTimerEffect>, Option<PlaySound>) {
     let mut pop_anim_effect = None;
     let mut sound_effect = None;
 
@@ -158,7 +167,7 @@ fn resolve_pop_anim_step(
             }
         } else {
             state.bubbles[index] = BubbleVisual::Popping(next_step);
-            pop_anim_effect = Some(StartPopAnimTimer {
+            pop_anim_effect = Some(StartTimerEffect::PopAnim {
                 index,
                 started_at,
                 next_at: started_at + POP_ANIM_STEP_DUR * (next_step as u32 + 1),
