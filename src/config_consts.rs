@@ -19,17 +19,7 @@ pub const DISPLAY_SPI_FREQ_MHZ: u32 = 40;
 pub const I2C_FREQ_KHZ: u32 = 400;
 pub const AUDIO_SAMPLE_RATE_HZ: u32 = 16_000;
 
-// Bubble wrap grid and header layout (even-aligned for CO5300)
-pub const GRID_COLS: usize = 5;
-pub const GRID_ROWS: usize = 5;
-pub const TOTAL_BUBBLES: usize = GRID_COLS * GRID_ROWS;
-pub const SHEET_PADDING: i32 = 14;
-pub const SHEET_MIN_X: i32 = 24;
-pub const SHEET_MAX_X: i32 = 96;
-pub const SHEET_MIN_Y: i32 = 76;
-pub const SHEET_MAX_Y: i32 = 136;
-pub const V2_CELL_SIZE: i32 = 64;
-pub const V2_BUBBLE_DIAMETER: u32 = 52;
+// Full-bleed bubble wrap grid and header layout (even-aligned for CO5300)
 pub const FULL_GRID_COLS: usize = 9;
 pub const FULL_GRID_ROWS: usize = 9;
 pub const MAX_BUBBLES: usize = FULL_GRID_COLS * FULL_GRID_ROWS;
@@ -59,7 +49,6 @@ pub const SHAKE_MAG_SQ_THRESHOLD: i64 = (4096 * 23 / 10) * (4096 * 23 / 10);
 // Colour palette
 pub const BACKGROUND_COLOUR: Rgb565 = Rgb565::new(2, 5, 4);
 pub const SHEET_BG_COLOUR: Rgb565 = Rgb565::new(4, 12, 11);
-pub const SHEET_BORDER_COLOUR: Rgb565 = Rgb565::new(10, 28, 25);
 pub const HEADER_BG_COLOUR: Rgb565 = Rgb565::new(3, 8, 6);
 pub const HEADER_TEXT_COLOUR: Rgb565 = Rgb565::WHITE;
 pub const HEADER_ACCENT_COLOUR: Rgb565 = Rgb565::CSS_AQUAMARINE;

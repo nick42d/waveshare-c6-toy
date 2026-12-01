@@ -1,9 +1,9 @@
 use crate::{
     PlaySound, StartPopAnimTimer,
-    bubble_wrap_ui::hit_test_bubble,
+    bubble_wrap_ui::{BubbleVisual, hit_test_bubble},
     config_consts::{COMBO_WINDOW, MAX_COMBO, POP_ANIM_STEP_DUR, POP_ANIM_STEPS},
     hardware_controllers::{BatteryInfo, SoundEffect},
-    state::{BubbleState, ScreenShown, State},
+    state::{ActivePop, ScreenShown, State},
 };
 use effect_lite::Effect;
 use embassy_time::Instant;
@@ -69,8 +69,9 @@ impl Effect<&mut State> for Event {
             Event::Touch(TouchEvent::Point { x, y }) => match state.screen_shown {
                 ScreenShown::AllPopped => {}
                 ScreenShown::Playing => {
-                    if let Some(index) = hit_test_bubble(state.sheet_origin, x, y)
-                        && state.bubbles[index] == BubbleState::Unpopped
+                    if let Some(index) = hit_test_bubble(state.crop, x, y)
+                        && state.bubbles[index] == BubbleVisual::Unpopped
+                        && let Some(slot) = state.active_pops.iter_mut().find(|s| s.is_none())
                     {
                         let now = Instant::now();
                         if state.round_started_at.is_none() {
@@ -85,10 +86,11 @@ impl Effect<&mut State> for Event {
                             state.combo_count = 0;
                         }
                         state.last_pop_at = Some(now);
-                        state.bubbles[index] = BubbleState::Popping {
-                            step: 0,
+                        state.bubbles[index] = BubbleVisual::Popping(0);
+                        *slot = Some(ActivePop {
+                            index,
                             started_at: now,
-                        };
+                        });
                         state.total_popped += 1;
                         if state.sound_enabled {
                             let pitch_seed = ((state.total_popped as u8).wrapping_mul(5))
@@ -127,20 +129,17 @@ fn resolve_pop_anim_step(
     let mut pop_anim_effect = None;
     let mut sound_effect = None;
 
-    if let Some(BubbleState::Popping {
-        step,
-        started_at: bubble_started_at,
-    }) = state.bubbles.get(index).copied()
-        && bubble_started_at == started_at
+    if let Some(slot) = state
+        .active_pops
+        .iter_mut()
+        .find(|s| matches!(s, Some(pop) if pop.index == index && pop.started_at == started_at))
+        && let BubbleVisual::Popping(step) = state.bubbles[index]
     {
         let next_step = step + 1;
         if next_step >= POP_ANIM_STEPS {
-            state.bubbles[index] = BubbleState::Popped;
-            if state
-                .bubbles
-                .iter()
-                .all(|b| matches!(b, BubbleState::Popped))
-            {
+            state.bubbles[index] = BubbleVisual::Popped;
+            *slot = None;
+            if state.all_playable_popped() {
                 state.sheets_popped += 1;
                 if let Some(started) = state.round_started_at {
                     let elapsed_ms =
@@ -158,10 +157,7 @@ fn resolve_pop_anim_step(
                 }
             }
         } else {
-            state.bubbles[index] = BubbleState::Popping {
-                step: next_step,
-                started_at,
-            };
+            state.bubbles[index] = BubbleVisual::Popping(next_step);
             pop_anim_effect = Some(StartPopAnimTimer {
                 index,
                 started_at,

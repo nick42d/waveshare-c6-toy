@@ -1,6 +1,6 @@
 use crate::bubble_wrap_ui::{
-    BubbleVisual, DisplayState, bubble_cell_rect, draw, draw_bubble, draw_header, draw_playfield,
-    header_rect, playfield_rect,
+    BubbleVisual, DisplayState, bubble_cell_rect, draw, draw_header, draw_playfield, header_rect,
+    playfield_rect,
 };
 use crate::config_consts::{
     BATTERY_POLL_INTERVAL, BUTTON_DEBOUNCE_DUR, SHAKE_COOLDOWN_DUR, SHAKE_POLL_INTERVAL,
@@ -55,25 +55,30 @@ async fn render_frame(
             Some(DisplayState::Playing {
                 bubbles: prev_bubbles,
                 popped_count: prev_popped,
+                playable_count: prev_playable,
                 sheets_popped: prev_sheets,
                 sound_enabled: prev_sound,
                 battery: prev_battery,
                 tilt_x: prev_tilt_x,
                 tilt_y: prev_tilt_y,
-                sheet_origin: prev_origin,
+                crop: prev_crop,
+                sheet_gen: prev_gen,
             }),
             DisplayState::Playing {
                 bubbles,
                 popped_count,
+                playable_count,
                 sheets_popped,
                 sound_enabled,
                 battery,
                 tilt_x,
                 tilt_y,
-                sheet_origin,
+                crop,
+                sheet_gen,
             },
-        ) if prev_origin == sheet_origin => {
+        ) if prev_crop == crop && prev_gen == sheet_gen => {
             if prev_popped != popped_count
+                || prev_playable != playable_count
                 || prev_sheets != sheets_popped
                 || prev_sound != sound_enabled
                 || prev_battery != battery
@@ -82,6 +87,7 @@ async fn render_frame(
                     .draw_region(header_rect(), |target| {
                         draw_header(
                             *popped_count,
+                            *playable_count,
                             *sheets_popped,
                             *sound_enabled,
                             *battery,
@@ -98,15 +104,37 @@ async fn render_frame(
                 display
                     .draw_region(playfield_rect(), |target| {
                         let clip = target.strip_rect();
-                        draw_playfield(*sheet_origin, bubbles, *tilt_x, *tilt_y, clip, target);
+                        draw_playfield(
+                            *crop,
+                            bubbles,
+                            *sheet_gen,
+                            *tilt_x,
+                            *tilt_y,
+                            clip,
+                            target,
+                        );
                     })
                     .await;
             } else {
                 for (i, (prev, curr)) in prev_bubbles.iter().zip(bubbles.iter()).enumerate() {
                     if prev != curr {
+                        let cell = bubble_cell_rect(*crop, i).intersection(&playfield_rect());
+                        let padded = embedded_graphics::primitives::Rectangle::new(
+                            cell.top_left - embedded_graphics::prelude::Point::new(2, 2),
+                            cell.size + embedded_graphics::prelude::Size::new(4, 4),
+                        );
                         display
-                            .draw_region(bubble_cell_rect(*sheet_origin, i), |target| {
-                                draw_bubble(*sheet_origin, i, *curr, *tilt_x, *tilt_y, target);
+                            .draw_region(cell, |target| {
+                                let clip = padded.intersection(&target.strip_rect());
+                                draw_playfield(
+                                    *crop,
+                                    bubbles,
+                                    *sheet_gen,
+                                    *tilt_x,
+                                    *tilt_y,
+                                    clip,
+                                    target,
+                                );
                             })
                             .await;
                     }
