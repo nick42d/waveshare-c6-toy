@@ -64,6 +64,9 @@ impl Effect<&mut State> for Event {
                         && state.bubbles[index] == BubbleState::Unpopped
                     {
                         let now = Instant::now();
+                        if state.round_started_at.is_none() {
+                            state.round_started_at = Some(now);
+                        }
                         state.bubbles[index] = BubbleState::Popping {
                             step: 0,
                             started_at: now,
@@ -84,41 +87,64 @@ impl Effect<&mut State> for Event {
             },
             Event::Touch(TouchEvent::Released) => {}
             Event::Timer(TimerEvent::PopAnimStep { index, started_at }) => {
-                if let Some(BubbleState::Popping {
-                    step,
-                    started_at: bubble_started_at,
-                }) = state.bubbles.get(index).copied()
-                    && bubble_started_at == started_at
-                {
-                    let next_step = step + 1;
-                    if next_step >= POP_ANIM_STEPS {
-                        state.bubbles[index] = BubbleState::Popped;
-                        if state
-                            .bubbles
-                            .iter()
-                            .all(|b| matches!(b, BubbleState::Popped))
-                        {
-                            state.sheets_popped += 1;
-                            state.screen_shown = ScreenShown::AllPopped;
-                            if state.sound_enabled {
-                                sound_effect = Some(PlaySound(SoundEffect::AllPopped));
-                            }
-                        }
-                    } else {
-                        state.bubbles[index] = BubbleState::Popping {
-                            step: next_step,
-                            started_at,
-                        };
-                        pop_anim_effect = Some(StartPopAnimTimer {
-                            index,
-                            started_at,
-                            next_at: started_at + POP_ANIM_STEP_DUR * (next_step as u32 + 1),
-                        });
-                    }
-                }
+                (pop_anim_effect, sound_effect) = resolve_pop_anim_step(index, started_at, state);
             }
         }
 
         (pop_anim_effect, sound_effect)
     }
+}
+
+fn resolve_pop_anim_step(
+    index: usize,
+    started_at: Instant,
+    state: &mut State,
+) -> (Option<StartPopAnimTimer>, Option<PlaySound>) {
+    let mut pop_anim_effect = None;
+    let mut sound_effect = None;
+
+    if let Some(BubbleState::Popping {
+        step,
+        started_at: bubble_started_at,
+    }) = state.bubbles.get(index).copied()
+        && bubble_started_at == started_at
+    {
+        let next_step = step + 1;
+        if next_step >= POP_ANIM_STEPS {
+            state.bubbles[index] = BubbleState::Popped;
+            if state
+                .bubbles
+                .iter()
+                .all(|b| matches!(b, BubbleState::Popped))
+            {
+                state.sheets_popped += 1;
+                if let Some(started) = state.round_started_at {
+                    let elapsed_ms =
+                        Instant::now().saturating_duration_since(started).as_millis() as u32;
+                    state.last_clear_ms = Some(elapsed_ms);
+                    let new_best = state.best_clear_ms.is_none_or(|best| elapsed_ms < best);
+                    if new_best {
+                        state.best_clear_ms = Some(elapsed_ms);
+                    }
+                    state.is_new_best = new_best;
+                }
+                state.screen_shown = ScreenShown::AllPopped;
+                if state.sound_enabled {
+                    sound_effect = Some(PlaySound(SoundEffect::AllPopped));
+                }
+            }
+        } else {
+            state.bubbles[index] = BubbleState::Popping {
+                step: next_step,
+                started_at,
+            };
+            pop_anim_effect = Some(StartPopAnimTimer {
+                index,
+                started_at,
+                next_at: started_at + POP_ANIM_STEP_DUR * (next_step as u32 + 1),
+            });
+        }
+    }
+
+    (pop_anim_effect, sound_effect)
 }

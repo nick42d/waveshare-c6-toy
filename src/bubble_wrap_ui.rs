@@ -50,6 +50,9 @@ pub enum DisplayState {
     AllPopped {
         sheets_popped: u32,
         total_popped: u32,
+        last_clear_ms: Option<u32>,
+        best_clear_ms: Option<u32>,
+        is_new_best: bool,
     },
 }
 
@@ -151,8 +154,18 @@ where
         DisplayState::AllPopped {
             sheets_popped,
             total_popped,
+            last_clear_ms,
+            best_clear_ms,
+            is_new_best,
         } => {
-            draw_all_popped_screen(*sheets_popped, *total_popped, display);
+            draw_all_popped_screen(
+                *sheets_popped,
+                *total_popped,
+                *last_clear_ms,
+                *best_clear_ms,
+                *is_new_best,
+                display,
+            );
         }
     }
 }
@@ -490,8 +503,14 @@ where
         .unwrap();
 }
 
-pub fn draw_all_popped_screen<D>(sheets_popped: u32, total_popped: u32, display: &mut D)
-where
+pub fn draw_all_popped_screen<D>(
+    sheets_popped: u32,
+    total_popped: u32,
+    last_clear_ms: Option<u32>,
+    best_clear_ms: Option<u32>,
+    is_new_best: bool,
+    display: &mut D,
+) where
     D: DrawTarget<Color = Rgb565>,
     D::Error: core::fmt::Debug,
 {
@@ -500,29 +519,55 @@ where
     let cx = DISPLAY_W as i32 / 2;
     let cy = DISPLAY_H as i32 / 2;
 
-    Circle::with_center(Point::new(cx, cy - 10), 280)
+    Circle::with_center(Point::new(cx, cy - 10), 320)
         .into_styled(PrimitiveStyle::with_stroke(BUBBLE_RIM_COLOUR, 3))
         .draw(display)
         .unwrap();
 
     draw_centered_line(
         "ALL POPPED!",
-        Point::new(cx, cy - 46),
+        Point::new(cx, cy - 76),
         CELEBRATION_TEXT_COLOUR,
         display,
     );
 
-    let mut line_buf = heapless::String::<24>::new();
-    core::write!(&mut line_buf, "Sheets cleared: {}", sheets_popped).unwrap();
-    draw_centered_line(&line_buf, Point::new(cx, cy - 6), HEADER_TEXT_COLOUR, display);
+    let mut line_buf = heapless::String::<28>::new();
+    if let Some(ms) = last_clear_ms {
+        let secs = ms / 1000;
+        let hundredths = (ms % 1000) / 10;
+        core::write!(&mut line_buf, "Time: {}.{:02}s", secs, hundredths).unwrap();
+        draw_centered_line(&line_buf, Point::new(cx, cy - 38), HEADER_TEXT_COLOUR, display);
+    }
+
+    if let Some(best_ms) = best_clear_ms {
+        line_buf.clear();
+        let secs = best_ms / 1000;
+        let hundredths = (best_ms % 1000) / 10;
+        core::write!(&mut line_buf, "Best: {}.{:02}s", secs, hundredths).unwrap();
+        let best_colour = if is_new_best {
+            CELEBRATION_TEXT_COLOUR
+        } else {
+            HEADER_ACCENT_COLOUR
+        };
+        draw_centered_line(&line_buf, Point::new(cx, cy - 10), best_colour, display);
+    }
+
+    if is_new_best {
+        draw_centered_line(
+            "NEW BEST!",
+            Point::new(cx, cy + 16),
+            CELEBRATION_TEXT_COLOUR,
+            display,
+        );
+    }
 
     line_buf.clear();
-    core::write!(&mut line_buf, "Total pops: {}", total_popped).unwrap();
-    draw_centered_line(&line_buf, Point::new(cx, cy + 24), HEADER_TEXT_COLOUR, display);
+    core::write!(&mut line_buf, "Sheets: {}  Pops: {}", sheets_popped, total_popped).unwrap();
+    draw_centered_line(&line_buf, Point::new(cx, cy + 52), HEADER_TEXT_COLOUR, display);
 
     draw_centered_line(
         "Shake to reset",
-        Point::new(cx, cy + 72),
+        Point::new(cx, cy + 92),
         HEADER_ACCENT_COLOUR,
         display,
     );

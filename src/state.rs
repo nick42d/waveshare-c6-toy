@@ -43,6 +43,10 @@ pub struct State {
     pub sound_enabled: bool,
     pub sheet_origin: SheetOrigin,
     rng_state: u32,
+    pub round_started_at: Option<Instant>,
+    pub last_clear_ms: Option<u32>,
+    pub best_clear_ms: Option<u32>,
+    pub is_new_best: bool,
     pub screen_shown: ScreenShown,
     pub last_display_state: Option<DisplayState>,
 }
@@ -62,6 +66,10 @@ impl State {
             sound_enabled: true,
             sheet_origin,
             rng_state,
+            round_started_at: None,
+            last_clear_ms: None,
+            best_clear_ms: None,
+            is_new_best: false,
             screen_shown: ScreenShown::Playing,
             last_display_state: None,
         }
@@ -83,6 +91,8 @@ impl State {
     pub fn reset_sheet(&mut self) {
         self.bubbles = [BubbleState::Unpopped; TOTAL_BUBBLES];
         self.sheet_origin = Self::random_sheet_origin_from(&mut self.rng_state);
+        self.round_started_at = None;
+        self.is_new_best = false;
         self.screen_shown = ScreenShown::Playing;
     }
 
@@ -108,6 +118,9 @@ impl State {
             ScreenShown::AllPopped => DisplayState::AllPopped {
                 sheets_popped: self.sheets_popped,
                 total_popped: self.total_popped,
+                last_clear_ms: self.last_clear_ms,
+                best_clear_ms: self.best_clear_ms,
+                is_new_best: self.is_new_best,
             },
         }
     }
