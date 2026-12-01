@@ -40,6 +40,7 @@ pub struct State {
     pub bubbles: [BubbleState; TOTAL_BUBBLES],
     pub sheets_popped: u32,
     pub total_popped: u32,
+    pub sound_enabled: bool,
     pub screen_shown: ScreenShown,
     pub last_display_state: Option<DisplayState>,
 }
@@ -50,6 +51,7 @@ impl Default for State {
             bubbles: [BubbleState::Unpopped; TOTAL_BUBBLES],
             sheets_popped: 0,
             total_popped: 0,
+            sound_enabled: true,
             screen_shown: ScreenShown::Playing,
             last_display_state: None,
         }
@@ -57,6 +59,11 @@ impl Default for State {
 }
 
 impl State {
+    pub fn reset_sheet(&mut self) {
+        self.bubbles = [BubbleState::Unpopped; TOTAL_BUBBLES];
+        self.screen_shown = ScreenShown::Playing;
+    }
+
     pub fn to_display_state(&self) -> DisplayState {
         match self.screen_shown {
             ScreenShown::Playing => {
@@ -72,6 +79,7 @@ impl State {
                     bubbles: visuals,
                     popped_count,
                     sheets_popped: self.sheets_popped,
+                    sound_enabled: self.sound_enabled,
                 }
             }
             ScreenShown::AllPopped => DisplayState::AllPopped {

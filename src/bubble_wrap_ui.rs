@@ -27,6 +27,7 @@ pub enum DisplayState {
         bubbles: [BubbleVisual; TOTAL_BUBBLES],
         popped_count: u8,
         sheets_popped: u32,
+        sound_enabled: bool,
     },
     AllPopped {
         sheets_popped: u32,
@@ -90,6 +91,7 @@ where
             bubbles,
             popped_count,
             sheets_popped,
+            sound_enabled: _,
         } => {
             display.clear(BACKGROUND_COLOUR).unwrap();
             draw_header(*popped_count, *sheets_popped, display);

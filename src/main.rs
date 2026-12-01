@@ -9,7 +9,9 @@
 
 use crate::bubble_wrap_ui::DisplayState;
 use crate::config_consts::{DISPLAY_SPI_FREQ_MHZ, I2C_FREQ_KHZ, assign_peripherals};
-use crate::hardware_controllers::{Axp2101Controller, SharedI2cBus, StripFramebuffer};
+use crate::hardware_controllers::{
+    AudioController, Axp2101Controller, SharedI2cBus, SoundEffect, StripFramebuffer,
+};
 use crate::round_robin_select::{PollFirst2, unbiased_select_slice};
 use crate::state::effect::{Event, TimerEvent};
 use crate::state::{State, output_state};
@@ -117,6 +119,7 @@ async fn main(spawner: Spawner) -> ! {
 
     info!("Tasks spawned");
 
+    let audio_controller = AudioController;
     let mut state = State::default();
     output_state(&mut state);
 
@@ -151,13 +154,30 @@ async fn main(spawner: Spawner) -> ! {
             }
         };
 
-        if let Some(effect) = event.resolve(&mut state) {
+        let (pop_anim_effect, sound_effect) = event.resolve(&mut state);
+
+        if let Some(effect) = pop_anim_effect {
             let Ok(()) = futures_executor.push(effect.resolve(())) else {
                 panic!("Ran out of space in futures executor");
             };
         }
 
+        if let Some(effect) = sound_effect {
+            effect.resolve(&audio_controller);
+        }
+
         output_state(&mut state);
+    }
+}
+
+#[must_use]
+#[derive(Debug, defmt::Format)]
+pub struct PlaySound(pub SoundEffect);
+
+impl Effect<&AudioController> for PlaySound {
+    type Output = ();
+    fn resolve(self, audio_controller: &AudioController) -> Self::Output {
+        audio_controller.play(self.0);
     }
 }
 

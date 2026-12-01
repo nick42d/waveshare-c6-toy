@@ -1,7 +1,8 @@
 use crate::{
-    StartPopAnimTimer,
+    PlaySound, StartPopAnimTimer,
     bubble_wrap_ui::hit_test_bubble,
     config_consts::{POP_ANIM_STEP_DUR, POP_ANIM_STEPS},
+    hardware_controllers::SoundEffect,
     state::{BubbleState, ScreenShown, State},
 };
 use effect_lite::Effect;
@@ -10,6 +11,8 @@ use embassy_time::Instant;
 #[derive(Copy, Clone, Debug, defmt::Format)]
 pub enum Event {
     Touch(TouchEvent),
+    Button(ButtonEvent),
+    Imu(ImuEvent),
     Timer(TimerEvent),
 }
 
@@ -20,17 +23,40 @@ pub enum TouchEvent {
 }
 
 #[derive(Copy, Clone, Debug, defmt::Format)]
+pub enum ButtonEvent {
+    SoundToggle,
+}
+
+#[derive(Copy, Clone, Debug, defmt::Format)]
+pub enum ImuEvent {
+    Shaken,
+}
+
+#[derive(Copy, Clone, Debug, defmt::Format)]
 pub enum TimerEvent {
     PopAnimStep { index: usize, started_at: Instant },
 }
 
 impl Effect<&mut State> for Event {
-    type Output = Option<StartPopAnimTimer>;
+    type Output = (Option<StartPopAnimTimer>, Option<PlaySound>);
 
     fn resolve(self, state: &mut State) -> Self::Output {
         let mut pop_anim_effect = None;
+        let mut sound_effect = None;
 
         match self {
+            Event::Button(ButtonEvent::SoundToggle) => {
+                state.sound_enabled = !state.sound_enabled;
+                if state.sound_enabled {
+                    sound_effect = Some(PlaySound(SoundEffect::Pop { pitch_seed: 7 }));
+                }
+            }
+            Event::Imu(ImuEvent::Shaken) => {
+                state.reset_sheet();
+                if state.sound_enabled {
+                    sound_effect = Some(PlaySound(SoundEffect::SheetReset));
+                }
+            }
             Event::Touch(TouchEvent::Point { x, y }) => match state.screen_shown {
                 ScreenShown::AllPopped => {}
                 ScreenShown::Playing => {
@@ -43,6 +69,11 @@ impl Effect<&mut State> for Event {
                             started_at: now,
                         };
                         state.total_popped += 1;
+                        if state.sound_enabled {
+                            let pitch_seed = ((state.total_popped as u8).wrapping_mul(5))
+                                .wrapping_add(index as u8);
+                            sound_effect = Some(PlaySound(SoundEffect::Pop { pitch_seed }));
+                        }
                         pop_anim_effect = Some(StartPopAnimTimer {
                             index,
                             started_at: now,
@@ -69,6 +100,9 @@ impl Effect<&mut State> for Event {
                         {
                             state.sheets_popped += 1;
                             state.screen_shown = ScreenShown::AllPopped;
+                            if state.sound_enabled {
+                                sound_effect = Some(PlaySound(SoundEffect::AllPopped));
+                            }
                         }
                     } else {
                         state.bubbles[index] = BubbleState::Popping {
@@ -85,6 +119,6 @@ impl Effect<&mut State> for Event {
             }
         }
 
-        pop_anim_effect
+        (pop_anim_effect, sound_effect)
     }
 }

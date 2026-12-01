@@ -34,14 +34,19 @@ pub async fn display_manager(
                     bubbles: prev_bubbles,
                     popped_count: prev_popped,
                     sheets_popped: prev_sheets,
+                    sound_enabled: prev_sound,
                 }),
                 DisplayState::Playing {
                     bubbles,
                     popped_count,
                     sheets_popped,
+                    sound_enabled,
                 },
             ) => {
-                if prev_popped != popped_count || prev_sheets != sheets_popped {
+                if prev_popped != popped_count
+                    || prev_sheets != sheets_popped
+                    || prev_sound != sound_enabled
+                {
                     display.draw_region(header_rect(), |target| {
                         draw_header(*popped_count, *sheets_popped, target);
                     });
