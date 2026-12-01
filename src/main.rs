@@ -9,7 +9,7 @@
 
 use crate::bubble_wrap_ui::DisplayState;
 use crate::config_consts::{DISPLAY_SPI_FREQ_MHZ, I2C_FREQ_KHZ, assign_peripherals};
-use crate::hardware_controllers::{Axp2101Controller, StripFramebuffer};
+use crate::hardware_controllers::{Axp2101Controller, SharedI2cBus, StripFramebuffer};
 use crate::round_robin_select::{PollFirst2, unbiased_select_slice};
 use crate::state::effect::{Event, TimerEvent};
 use crate::state::{State, output_state};
@@ -21,6 +21,7 @@ use embassy_executor::Spawner;
 use embassy_futures::select::Either;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
+use embassy_sync::mutex::Mutex;
 use embassy_sync::signal::Signal;
 use embassy_time::Instant;
 use esp_hal::clock::CpuClock;
@@ -46,6 +47,7 @@ const MESSAGE_CHANNEL_SIZE: usize = 32;
 const MAX_EFFECTS: usize = 32;
 
 static STRIP_FB: StaticCell<StripFramebuffer> = StaticCell::new();
+static I2C_BUS: StaticCell<SharedI2cBus> = StaticCell::new();
 static MESSAGE_CHANNEL: Channel<CriticalSectionRawMutex, Event, MESSAGE_CHANNEL_SIZE> =
     Channel::new();
 static DISPLAY_SIGNAL: Signal<CriticalSectionRawMutex, DisplayState> = Signal::new();
@@ -86,7 +88,7 @@ async fn main(spawner: Spawner) -> ! {
     .with_scl(peripherals.i2c_scl_pin);
 
     Axp2101Controller::reset_display_power(&mut i2c).await;
-    let i2c_async = i2c.into_async();
+    let i2c_bus = I2C_BUS.init(Mutex::new(i2c.into_async()));
 
     // 2. Configure QSPI on SPI2 for the CO5300 AMOLED
     let spi = Spi::new(
@@ -111,7 +113,7 @@ async fn main(spawner: Spawner) -> ! {
 
     let fb = STRIP_FB.init(StripFramebuffer::new());
     spawner.spawn(display_manager(spi, fb).unwrap());
-    spawner.spawn(touch_manager(i2c_async, tp_rst, tp_int, MESSAGE_CHANNEL.sender()).unwrap());
+    spawner.spawn(touch_manager(i2c_bus, tp_rst, tp_int, MESSAGE_CHANNEL.sender()).unwrap());
 
     info!("Tasks spawned");
 

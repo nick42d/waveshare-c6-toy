@@ -2,7 +2,9 @@ use crate::bubble_wrap_ui::{
     DisplayState, bubble_cell_rect, draw, draw_bubble, draw_header, header_rect,
 };
 use crate::config_consts::TOUCH_POLL_INTERVAL;
-use crate::hardware_controllers::{Co5300DisplayController, Cst9220TouchController, StripFramebuffer};
+use crate::hardware_controllers::{
+    Co5300DisplayController, Cst9220TouchController, SharedI2cBus, StripFramebuffer,
+};
 use crate::state::effect::{Event, TouchEvent};
 use crate::{DISPLAY_SIGNAL, MESSAGE_CHANNEL_SIZE};
 use defmt::{info, warn};
@@ -10,7 +12,6 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Sender;
 use embassy_time::Timer;
 use esp_hal::gpio::{Input, Output};
-use esp_hal::i2c::master::I2c;
 use esp_hal::spi::master::Spi;
 
 #[embassy_executor::task]
@@ -68,12 +69,12 @@ pub async fn display_manager(
 )]
 #[embassy_executor::task]
 pub async fn touch_manager(
-    i2c: I2c<'static, esp_hal::Async>,
+    i2c_bus: &'static SharedI2cBus,
     rst_pin: Output<'static>,
     mut int_pin: Input<'static>,
     tx: Sender<'static, CriticalSectionRawMutex, Event, MESSAGE_CHANNEL_SIZE>,
 ) {
-    let mut touch = Cst9220TouchController::new(i2c, rst_pin);
+    let mut touch = Cst9220TouchController::new(rst_pin);
     touch.reset().await;
     info!("CST9220 touch initialized");
 
@@ -82,7 +83,11 @@ pub async fn touch_manager(
         let mut was_touching = false;
 
         loop {
-            match touch.read_touches().await {
+            let res = {
+                let mut i2c = i2c_bus.lock().await;
+                touch.read_touches(&mut i2c).await
+            };
+            match res {
                 Ok(points) if !points.is_empty() => {
                     was_touching = true;
                     for pt in points {

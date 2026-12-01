@@ -10,13 +10,12 @@ pub struct TouchPoint {
 }
 
 pub struct Cst9220TouchController<'a> {
-    i2c: I2c<'a, esp_hal::Async>,
     rst_pin: Output<'a>,
 }
 
 impl<'a> Cst9220TouchController<'a> {
-    pub fn new(i2c: I2c<'a, esp_hal::Async>, rst_pin: Output<'a>) -> Self {
-        Self { i2c, rst_pin }
+    pub fn new(rst_pin: Output<'a>) -> Self {
+        Self { rst_pin }
     }
 
     pub async fn reset(&mut self) {
@@ -26,16 +25,16 @@ impl<'a> Cst9220TouchController<'a> {
         Timer::after(Duration::from_millis(50)).await;
     }
 
-    /// Read up to 5 active touch points from the CST9220 over I2C.
-    pub async fn read_touches(&mut self) -> Result<heapless::Vec<TouchPoint, 5>, I2cError> {
+    /// Read up to 5 active touch points from the CST9220 over the shared I2C bus.
+    pub async fn read_touches(
+        &mut self,
+        i2c: &mut I2c<'_, esp_hal::Async>,
+    ) -> Result<heapless::Vec<TouchPoint, 5>, I2cError> {
         let mut buf = [0u8; 28];
-        self.i2c
-            .write_read_async(CST9220_ADDR, &[0xD0, 0x00], &mut buf)
+        i2c.write_read_async(CST9220_ADDR, &[0xD0, 0x00], &mut buf)
             .await?;
         // Acknowledge report so CST9220 clears its buffer for the next frame.
-        self.i2c
-            .write_async(CST9220_ADDR, &[0xD0, 0x00, 0xAB])
-            .await?;
+        i2c.write_async(CST9220_ADDR, &[0xD0, 0x00, 0xAB]).await?;
 
         let mut points = heapless::Vec::new();
         if buf[6] != 0xAB {
