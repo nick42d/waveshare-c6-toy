@@ -131,7 +131,12 @@ pub fn hit_test_bubble(origin: SheetOrigin, x: u16, y: u16) -> Option<usize> {
     }
 }
 
-pub fn draw<D>(state: &DisplayState, display: &mut D)
+fn rects_overlap(a: Rectangle, b: Rectangle) -> bool {
+    let clipped = a.intersection(&b);
+    clipped.size.width > 0 && clipped.size.height > 0
+}
+
+pub fn draw<D>(state: &DisplayState, clip: Rectangle, display: &mut D)
 where
     D: DrawTarget<Color = Rgb565>,
     D::Error: core::fmt::Debug,
@@ -144,11 +149,19 @@ where
             sound_enabled,
             sheet_origin,
         } => {
-            display.clear(BACKGROUND_COLOUR).unwrap();
-            draw_header(*popped_count, *sheets_popped, *sound_enabled, display);
-            draw_sheet_background(*sheet_origin, display);
+            clip.into_styled(PrimitiveStyle::with_fill(BACKGROUND_COLOUR))
+                .draw(display)
+                .unwrap();
+            if rects_overlap(header_rect(), clip) {
+                draw_header(*popped_count, *sheets_popped, *sound_enabled, display);
+            }
+            if rects_overlap(sheet_rect(*sheet_origin), clip) {
+                draw_sheet_background(*sheet_origin, display);
+            }
             for (i, visual) in bubbles.iter().enumerate() {
-                draw_bubble(*sheet_origin, i, *visual, display);
+                if rects_overlap(bubble_cell_rect(*sheet_origin, i), clip) {
+                    draw_bubble(*sheet_origin, i, *visual, display);
+                }
             }
         }
         DisplayState::AllPopped {

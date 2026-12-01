@@ -12,7 +12,7 @@ use embedded_graphics::{
 };
 use esp_hal::spi::master::{Address, Command, DataMode, Spi};
 
-pub const STRIP_H: usize = 16;
+pub const STRIP_H: usize = 32;
 pub const DISPLAY_W_USIZE: usize = DISPLAY_W as usize;
 pub const STRIP_BYTES: usize = DISPLAY_W_USIZE * STRIP_H * 2;
 
@@ -30,6 +30,13 @@ pub struct StripDrawTarget<'a> {
 impl<'a> StripDrawTarget<'a> {
     pub fn new(fb: &'a mut StripFramebuffer, strip_y: i32) -> Self {
         Self { fb, strip_y }
+    }
+
+    pub const fn strip_rect(&self) -> Rectangle {
+        Rectangle::new(
+            Point::new(0, self.strip_y),
+            Size::new(DISPLAY_W as u32, STRIP_H as u32),
+        )
     }
 
     #[inline]

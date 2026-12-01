@@ -80,7 +80,10 @@ fn render_frame(
             }
         }
         _ => {
-            display.draw_full_screen(|target| draw(next_frame, target));
+            display.draw_full_screen(|target| {
+                let clip = target.strip_rect();
+                draw(next_frame, clip, target);
+            });
         }
     }
 }
