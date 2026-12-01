@@ -1,0 +1,92 @@
+use embassy_time::Duration;
+use embedded_graphics::{
+    pixelcolor::Rgb565,
+    prelude::{RgbColor, WebColors},
+};
+use esp_hal::peripherals::{
+    FROM_CPU_INTR0, GPIO0, GPIO1, GPIO2, GPIO3, GPIO4, GPIO5, GPIO7, GPIO8, GPIO11, GPIO15, I2C0,
+    RNG, SPI2, TIMG0,
+};
+
+// Hardware addresses and bus speeds
+pub const AXP2101_ADDR: u8 = 0x34;
+pub const CST9220_ADDR: u8 = 0x5A;
+pub const DISPLAY_W: u16 = 480;
+pub const DISPLAY_H: u16 = 480;
+pub const DISPLAY_SPI_FREQ_MHZ: u32 = 40;
+pub const I2C_FREQ_KHZ: u32 = 400;
+
+// Bubble wrap grid and header layout (even-aligned for CO5300)
+pub const GRID_COLS: usize = 5;
+pub const GRID_ROWS: usize = 5;
+pub const TOTAL_BUBBLES: usize = GRID_COLS * GRID_ROWS;
+pub const GRID_ORIGIN_X: i32 = 50;
+pub const GRID_ORIGIN_Y: i32 = 76;
+pub const CELL_SIZE: i32 = 76;
+pub const BUBBLE_DIAMETER: u32 = 62;
+pub const HEADER_H: u32 = 64;
+
+// Timing and brightness
+pub const POP_ANIM_STEPS: u8 = 2;
+pub const POP_ANIM_STEP_DUR: Duration = Duration::from_millis(60);
+pub const DISPLAY_BRIGHTNESS_ON: u8 = 0xFF;
+pub const TOUCH_POLL_INTERVAL: Duration = Duration::from_millis(20);
+
+// Colour palette
+pub const BACKGROUND_COLOUR: Rgb565 = Rgb565::new(2, 5, 4);
+pub const HEADER_BG_COLOUR: Rgb565 = Rgb565::new(3, 8, 6);
+pub const HEADER_TEXT_COLOUR: Rgb565 = Rgb565::WHITE;
+pub const HEADER_ACCENT_COLOUR: Rgb565 = Rgb565::CSS_AQUAMARINE;
+pub const BUBBLE_FILL_COLOUR: Rgb565 = Rgb565::new(6, 26, 24);
+pub const BUBBLE_RIM_COLOUR: Rgb565 = Rgb565::CSS_CYAN;
+pub const BUBBLE_SHADOW_COLOUR: Rgb565 = Rgb565::new(3, 14, 14);
+pub const BUBBLE_HIGHLIGHT_COLOUR: Rgb565 = Rgb565::WHITE;
+pub const BUBBLE_POPPING_RING_COLOUR: Rgb565 = Rgb565::CSS_LIGHT_CYAN;
+pub const BUBBLE_POPPING_SPARK_COLOUR: Rgb565 = Rgb565::WHITE;
+pub const BUBBLE_POPPED_FILL_COLOUR: Rgb565 = Rgb565::new(3, 9, 8);
+pub const BUBBLE_POPPED_RIM_COLOUR: Rgb565 = Rgb565::new(7, 16, 14);
+pub const CELEBRATION_TEXT_COLOUR: Rgb565 = Rgb565::CSS_GOLD;
+
+// By constraining all peripherals used in the project to this struct, it gives
+// the reader a single source of truth for connecting wiring.
+pub struct WaveshareC6Peripherals {
+    pub timg0: TIMG0<'static>,
+    pub from_cpu_intr0: FROM_CPU_INTR0<'static>,
+    pub i2c0: I2C0<'static>,
+    pub spi2: SPI2<'static>,
+    pub rng: RNG<'static>,
+
+    pub lcd_sck_pin: GPIO0<'static>,
+    pub lcd_sio0_pin: GPIO1<'static>,
+    pub lcd_sio1_pin: GPIO2<'static>,
+    pub lcd_sio2_pin: GPIO3<'static>,
+    pub lcd_sio3_pin: GPIO4<'static>,
+    pub lcd_cs_pin: GPIO15<'static>,
+
+    pub tp_int_pin: GPIO5<'static>,
+    pub i2c_scl_pin: GPIO7<'static>,
+    pub i2c_sda_pin: GPIO8<'static>,
+    pub tp_rst_pin: GPIO11<'static>,
+}
+
+pub const fn assign_peripherals(
+    peripherals: esp_hal::peripherals::Peripherals,
+) -> WaveshareC6Peripherals {
+    WaveshareC6Peripherals {
+        timg0: peripherals.TIMG0,
+        from_cpu_intr0: peripherals.FROM_CPU_INTR0,
+        i2c0: peripherals.I2C0,
+        spi2: peripherals.SPI2,
+        rng: peripherals.RNG,
+        lcd_sck_pin: peripherals.GPIO0,
+        lcd_sio0_pin: peripherals.GPIO1,
+        lcd_sio1_pin: peripherals.GPIO2,
+        lcd_sio2_pin: peripherals.GPIO3,
+        lcd_sio3_pin: peripherals.GPIO4,
+        lcd_cs_pin: peripherals.GPIO15,
+        tp_int_pin: peripherals.GPIO5,
+        i2c_scl_pin: peripherals.GPIO7,
+        i2c_sda_pin: peripherals.GPIO8,
+        tp_rst_pin: peripherals.GPIO11,
+    }
+}

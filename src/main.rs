@@ -7,6 +7,9 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
+use crate::config_consts::{
+    AXP2101_ADDR, DISPLAY_H, DISPLAY_SPI_FREQ_MHZ, DISPLAY_W, I2C_FREQ_KHZ, assign_peripherals,
+};
 use defmt::{error, info};
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
@@ -18,6 +21,13 @@ use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
 use esp_println as _;
 
+#[allow(dead_code)]
+mod config_consts;
+#[allow(dead_code)]
+mod round_robin_select;
+#[allow(dead_code)]
+mod utils;
+
 #[panic_handler]
 fn panic(panic_info: &core::panic::PanicInfo) -> ! {
     error!("{}", panic_info);
@@ -27,10 +37,6 @@ fn panic(panic_info: &core::panic::PanicInfo) -> ! {
 extern crate alloc;
 
 esp_bootloader_esp_idf::esp_app_desc!();
-
-const AXP2101_ADDR: u8 = 0x34;
-const WIDTH: u16 = 480;
-const HEIGHT: u16 = 480;
 
 /// Send a 1-line QSPI command + optional parameters to the CO5300
 fn co5300_cmd(spi: &mut Spi<'_, esp_hal::Blocking>, cmd: u8, data: &[u8]) {
@@ -47,22 +53,22 @@ fn co5300_cmd(spi: &mut Spi<'_, esp_hal::Blocking>, cmd: u8, data: &[u8]) {
 /// Fill the entire 480x480 screen with a single RGB565 color
 fn fill_screen(spi: &mut Spi<'_, esp_hal::Blocking>, rgb565: u16) {
     // Column address: 0..479
-    let x_end = (WIDTH - 1).to_be_bytes();
+    let x_end = (DISPLAY_W - 1).to_be_bytes();
     co5300_cmd(spi, 0x2A, &[0x00, 0x00, x_end[0], x_end[1]]);
 
     // Row address: 0..479
-    let y_end = (HEIGHT - 1).to_be_bytes();
+    let y_end = (DISPLAY_H - 1).to_be_bytes();
     co5300_cmd(spi, 0x2B, &[0x00, 0x00, y_end[0], y_end[1]]);
 
     // Blocking SPI FIFO is 64 bytes (32 RGB565 pixels) per write
     let [hi, lo] = rgb565.to_be_bytes();
     let mut chunk = [0u8; 64];
-    for px in chunk.chunks_exact_mut(2) {
+    for px in chunk.as_chunks_mut::<2>().0 {
         px[0] = hi;
         px[1] = lo;
     }
 
-    let total_chunks = (WIDTH as usize * HEIGHT as usize) / 32;
+    let total_chunks = (DISPLAY_W as usize * DISPLAY_H as usize) / 32;
     for i in 0..total_chunks {
         // 0x2C = start RAM write, 0x3C = continue RAM write
         let ram_cmd: u32 = if i == 0 { 0x2C } else { 0x3C };
@@ -84,23 +90,23 @@ fn fill_screen(spi: &mut Spi<'_, esp_hal::Blocking>, rgb565: u16) {
 #[esp_rtos::main]
 async fn main(spawner: Spawner) -> ! {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
-    let peripherals = esp_hal::init(config);
+    let peripherals = assign_peripherals(esp_hal::init(config));
 
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 65536);
 
-    let timg0 = TimerGroup::new(peripherals.TIMG0);
-    esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
+    let timg0 = TimerGroup::new(peripherals.timg0);
+    esp_rtos::start(timg0.timer0, peripherals.from_cpu_intr0);
 
     info!("Embassy initialized!");
 
     // 1. Power-cycle / reset the display via AXP2101 ALDO3 (3.3V)
     let mut i2c = I2c::new(
-        peripherals.I2C0,
-        I2cConfig::default().with_frequency(Rate::from_khz(400)),
+        peripherals.i2c0,
+        I2cConfig::default().with_frequency(Rate::from_khz(I2C_FREQ_KHZ)),
     )
     .unwrap()
-    .with_sda(peripherals.GPIO8)
-    .with_scl(peripherals.GPIO7);
+    .with_sda(peripherals.i2c_sda_pin)
+    .with_scl(peripherals.i2c_scl_pin);
 
     // Reg 0x94 = ALDO3 voltage: (3300mV - 500mV) / 100mV = 28 (0x1C)
     i2c.write(AXP2101_ADDR, &[0x94, 0x1C]).unwrap();
@@ -115,18 +121,18 @@ async fn main(spawner: Spawner) -> ! {
 
     // 2. Configure QSPI on SPI2 for the CO5300 AMOLED
     let mut spi = Spi::new(
-        peripherals.SPI2,
+        peripherals.spi2,
         SpiConfig::default()
-            .with_frequency(Rate::from_mhz(40))
+            .with_frequency(Rate::from_mhz(DISPLAY_SPI_FREQ_MHZ))
             .with_mode(Mode::_0),
     )
     .unwrap()
-    .with_sck(peripherals.GPIO0)
-    .with_cs(peripherals.GPIO15)
-    .with_sio0(peripherals.GPIO1)
-    .with_sio1(peripherals.GPIO2)
-    .with_sio2(peripherals.GPIO3)
-    .with_sio3(peripherals.GPIO4);
+    .with_sck(peripherals.lcd_sck_pin)
+    .with_cs(peripherals.lcd_cs_pin)
+    .with_sio0(peripherals.lcd_sio0_pin)
+    .with_sio1(peripherals.lcd_sio1_pin)
+    .with_sio2(peripherals.lcd_sio2_pin)
+    .with_sio3(peripherals.lcd_sio3_pin);
 
     // 3. Minimal CO5300 init sequence
     co5300_cmd(&mut spi, 0x11, &[]); // Sleep Out
