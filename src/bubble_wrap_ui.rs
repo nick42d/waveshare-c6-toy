@@ -47,6 +47,8 @@ pub enum DisplayState {
         sheets_popped: u32,
         sound_enabled: bool,
         battery: Option<BatteryInfo>,
+        tilt_x: i8,
+        tilt_y: i8,
         sheet_origin: SheetOrigin,
     },
     AllPopped {
@@ -60,6 +62,13 @@ pub enum DisplayState {
 
 pub const fn header_rect() -> Rectangle {
     Rectangle::new(Point::zero(), Size::new(DISPLAY_W as u32, HEADER_H))
+}
+
+pub const fn playfield_rect() -> Rectangle {
+    Rectangle::new(
+        Point::new(0, HEADER_H as i32),
+        Size::new(DISPLAY_W as u32, DISPLAY_H as u32 - HEADER_H),
+    )
 }
 
 pub const fn sheet_rect(origin: SheetOrigin) -> Rectangle {
@@ -136,6 +145,8 @@ where
             sheets_popped,
             sound_enabled,
             battery,
+            tilt_x,
+            tilt_y,
             sheet_origin,
         } => {
             clip.into_styled(PrimitiveStyle::with_fill(BACKGROUND_COLOUR))
@@ -155,7 +166,7 @@ where
             }
             for (i, visual) in bubbles.iter().enumerate() {
                 if rects_overlap(bubble_cell_rect(*sheet_origin, i), clip) {
-                    draw_bubble(*sheet_origin, i, *visual, display);
+                    draw_bubble(*sheet_origin, i, *visual, *tilt_x, *tilt_y, display);
                 }
             }
         }
@@ -373,8 +384,38 @@ where
         .unwrap();
 }
 
-pub fn draw_bubble<D>(origin: SheetOrigin, index: usize, visual: BubbleVisual, display: &mut D)
-where
+pub fn draw_playfield<D>(
+    origin: SheetOrigin,
+    bubbles: &[BubbleVisual; TOTAL_BUBBLES],
+    tilt_x: i8,
+    tilt_y: i8,
+    clip: Rectangle,
+    display: &mut D,
+) where
+    D: DrawTarget<Color = Rgb565>,
+    D::Error: core::fmt::Debug,
+{
+    clip.into_styled(PrimitiveStyle::with_fill(BACKGROUND_COLOUR))
+        .draw(display)
+        .unwrap();
+    if rects_overlap(sheet_rect(origin), clip) {
+        draw_sheet_background(origin, display);
+    }
+    for (i, visual) in bubbles.iter().enumerate() {
+        if rects_overlap(bubble_cell_rect(origin, i), clip) {
+            draw_bubble(origin, i, *visual, tilt_x, tilt_y, display);
+        }
+    }
+}
+
+pub fn draw_bubble<D>(
+    origin: SheetOrigin,
+    index: usize,
+    visual: BubbleVisual,
+    tilt_x: i8,
+    tilt_y: i8,
+    display: &mut D,
+) where
     D: DrawTarget<Color = Rgb565>,
     D::Error: core::fmt::Debug,
 {
@@ -389,19 +430,21 @@ where
     );
 
     match visual {
-        BubbleVisual::Unpopped => draw_bubble_unpopped(center, display),
+        BubbleVisual::Unpopped => draw_bubble_unpopped(center, tilt_x, tilt_y, display),
         BubbleVisual::Popping(step) => draw_bubble_popping(center, step, display),
         BubbleVisual::Popped => draw_bubble_popped(center, display),
     }
 }
 
-fn draw_bubble_unpopped<D>(center: Point, display: &mut D)
+fn draw_bubble_unpopped<D>(center: Point, tilt_x: i8, tilt_y: i8, display: &mut D)
 where
     D: DrawTarget<Color = Rgb565>,
     D::Error: core::fmt::Debug,
 {
-    // Soft bottom-right drop shadow
-    Circle::with_center(center + Point::new(2, 3), V2_BUBBLE_DIAMETER)
+    let tx = tilt_x as i32;
+    let ty = tilt_y as i32;
+    // Soft bottom-right drop shadow shifts opposite the light source
+    Circle::with_center(center + Point::new(2 - tx, 3 - ty), V2_BUBBLE_DIAMETER)
         .into_styled(PrimitiveStyle::with_fill(BUBBLE_SHADOW_COLOUR))
         .draw(display)
         .unwrap();
@@ -415,23 +458,22 @@ where
         .into_styled(dome_style)
         .draw(display)
         .unwrap();
-    // Inner air pocket glow
-    Circle::with_center(center + Point::new(-2, -2), V2_BUBBLE_DIAMETER - 14)
-        .into_styled(PrimitiveStyle::with_fill(BUBBLE_CORE_COLOUR))
-        .draw(display)
-        .unwrap();
-    // Crescent specular highlight in top-left
-    Arc::with_center(
-        center,
-        V2_BUBBLE_DIAMETER - 12,
-        195.0.deg(),
-        70.0.deg(),
+    // Inner air pocket glow shifts with tilt
+    Circle::with_center(
+        center + Point::new(-2 + tx, -2 + ty),
+        V2_BUBBLE_DIAMETER - 14,
     )
-    .into_styled(PrimitiveStyle::with_stroke(BUBBLE_HIGHLIGHT_COLOUR, 3))
+    .into_styled(PrimitiveStyle::with_fill(BUBBLE_CORE_COLOUR))
     .draw(display)
     .unwrap();
-    // Tiny secondary reflection glint in bottom-right
-    Circle::with_center(center + Point::new(11, 11), 5)
+    // Specular sunlight highlight (fast integer Circle)
+    let spec_center = center + Point::new(-5 + tx * 3, -5 + ty * 3);
+    Circle::with_center(spec_center, 11)
+        .into_styled(PrimitiveStyle::with_fill(BUBBLE_HIGHLIGHT_COLOUR))
+        .draw(display)
+        .unwrap();
+    // Secondary reflection glint on opposite side
+    Circle::with_center(center + Point::new(10 - tx * 2, 10 - ty * 2), 5)
         .into_styled(PrimitiveStyle::with_fill(BUBBLE_HIGHLIGHT_COLOUR))
         .draw(display)
         .unwrap();

@@ -1,9 +1,10 @@
 use crate::bubble_wrap_ui::{
-    DisplayState, bubble_cell_rect, draw, draw_bubble, draw_header, header_rect,
+    BubbleVisual, DisplayState, bubble_cell_rect, draw, draw_bubble, draw_header, draw_playfield,
+    header_rect, playfield_rect,
 };
 use crate::config_consts::{
     BATTERY_POLL_INTERVAL, BUTTON_DEBOUNCE_DUR, SHAKE_COOLDOWN_DUR, SHAKE_POLL_INTERVAL,
-    TOUCH_POLL_INTERVAL,
+    TILT_HYSTERESIS_LSB, TILT_STEP_LSB, TILT_UPDATE_INTERVAL, TOUCH_POLL_INTERVAL,
 };
 use crate::hardware_controllers::{
     Axp2101Controller, BatteryInfo, Co5300DisplayController, Cst9220TouchController,
@@ -57,6 +58,8 @@ async fn render_frame(
                 sheets_popped: prev_sheets,
                 sound_enabled: prev_sound,
                 battery: prev_battery,
+                tilt_x: prev_tilt_x,
+                tilt_y: prev_tilt_y,
                 sheet_origin: prev_origin,
             }),
             DisplayState::Playing {
@@ -65,6 +68,8 @@ async fn render_frame(
                 sheets_popped,
                 sound_enabled,
                 battery,
+                tilt_x,
+                tilt_y,
                 sheet_origin,
             },
         ) if prev_origin == sheet_origin => {
@@ -85,13 +90,26 @@ async fn render_frame(
                     })
                     .await;
             }
-            for (i, (prev, curr)) in prev_bubbles.iter().zip(bubbles.iter()).enumerate() {
-                if prev != curr {
-                    display
-                        .draw_region(bubble_cell_rect(*sheet_origin, i), |target| {
-                            draw_bubble(*sheet_origin, i, *curr, target);
-                        })
-                        .await;
+            let tilt_changed = prev_tilt_x != tilt_x || prev_tilt_y != tilt_y;
+            let any_popping = bubbles
+                .iter()
+                .any(|b| matches!(b, BubbleVisual::Popping(_)));
+            if tilt_changed && !any_popping {
+                display
+                    .draw_region(playfield_rect(), |target| {
+                        let clip = target.strip_rect();
+                        draw_playfield(*sheet_origin, bubbles, *tilt_x, *tilt_y, clip, target);
+                    })
+                    .await;
+            } else {
+                for (i, (prev, curr)) in prev_bubbles.iter().zip(bubbles.iter()).enumerate() {
+                    if prev != curr {
+                        display
+                            .draw_region(bubble_cell_rect(*sheet_origin, i), |target| {
+                                draw_bubble(*sheet_origin, i, *curr, *tilt_x, *tilt_y, target);
+                            })
+                            .await;
+                    }
                 }
             }
         }
@@ -201,6 +219,12 @@ pub async fn imu_manager(
         }
     }
 
+    let mut ema_x: i32 = 0;
+    let mut ema_y: i32 = 0;
+    let mut last_dx: i8 = 0;
+    let mut last_dy: i8 = 0;
+    let mut last_tilt_sent = embassy_time::Instant::now();
+
     loop {
         Timer::after(SHAKE_POLL_INTERVAL).await;
         let sample = {
@@ -213,11 +237,44 @@ pub async fn imu_manager(
                 tx.send(Event::Imu(ImuEvent::Shaken)).await;
                 Timer::after(SHAKE_COOLDOWN_DUR).await;
             }
-            Ok(_) => {}
+            Ok((ax, ay, _az)) => {
+                // QMI8658 is rotated 90 degrees relative to the display axes.
+                let (sx, sy) = (ay, -ax);
+                ema_x = (ema_x * 2 + sx as i32) / 3;
+                ema_y = (ema_y * 2 + sy as i32) / 3;
+                let now = embassy_time::Instant::now();
+                if now.saturating_duration_since(last_tilt_sent) >= TILT_UPDATE_INTERVAL {
+                    let next_dx = quantize_tilt(ema_x as i16, last_dx);
+                    let next_dy = quantize_tilt(ema_y as i16, last_dy);
+                    if next_dx != last_dx || next_dy != last_dy {
+                        last_dx = next_dx;
+                        last_dy = next_dy;
+                        last_tilt_sent = now;
+                        tx.send(Event::Imu(ImuEvent::TiltChanged {
+                            dx: next_dx,
+                            dy: next_dy,
+                        }))
+                        .await;
+                    }
+                }
+            }
             Err(e) => {
                 warn!("QMI8658 read error: {}", e);
             }
         }
+    }
+}
+
+fn quantize_tilt(accel_lsb: i16, prev_step: i8) -> i8 {
+    let raw_step = (accel_lsb / TILT_STEP_LSB).clamp(-6, 6) as i8;
+    if raw_step == prev_step {
+        return prev_step;
+    }
+    let prev_center = (prev_step as i16) * TILT_STEP_LSB;
+    if (accel_lsb - prev_center).abs() >= TILT_STEP_LSB + TILT_HYSTERESIS_LSB {
+        raw_step
+    } else {
+        prev_step
     }
 }
 

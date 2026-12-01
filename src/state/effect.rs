@@ -31,6 +31,7 @@ pub enum ButtonEvent {
 #[derive(Copy, Clone, Debug, defmt::Format)]
 pub enum ImuEvent {
     Shaken,
+    TiltChanged { dx: i8, dy: i8 },
 }
 
 #[derive(Copy, Clone, Debug, defmt::Format)]
@@ -60,6 +61,10 @@ impl Effect<&mut State> for Event {
                 if state.sound_enabled {
                     sound_effect = Some(PlaySound(SoundEffect::SheetReset));
                 }
+            }
+            Event::Imu(ImuEvent::TiltChanged { dx, dy }) => {
+                state.tilt_x = dx;
+                state.tilt_y = dy;
             }
             Event::Touch(TouchEvent::Point { x, y }) => match state.screen_shown {
                 ScreenShown::AllPopped => {}

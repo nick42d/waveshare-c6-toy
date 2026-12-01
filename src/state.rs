@@ -43,6 +43,8 @@ pub struct State {
     pub total_popped: u32,
     pub sound_enabled: bool,
     pub battery: Option<BatteryInfo>,
+    pub tilt_x: i8,
+    pub tilt_y: i8,
     pub sheet_origin: SheetOrigin,
     rng_state: u32,
     pub round_started_at: Option<Instant>,
@@ -65,6 +67,8 @@ impl State {
             total_popped: 0,
             sound_enabled: true,
             battery: None,
+            tilt_x: 0,
+            tilt_y: 0,
             sheet_origin,
             rng_state,
             round_started_at: None,
@@ -118,6 +122,8 @@ impl State {
                     sheets_popped: self.sheets_popped,
                     sound_enabled: self.sound_enabled,
                     battery: self.battery,
+                    tilt_x: self.tilt_x,
+                    tilt_y: self.tilt_y,
                     sheet_origin: self.sheet_origin,
                 }
             }
