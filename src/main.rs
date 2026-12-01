@@ -12,8 +12,8 @@ use crate::config_consts::{
     AUDIO_SAMPLE_RATE_HZ, DISPLAY_SPI_FREQ_MHZ, I2C_FREQ_KHZ, assign_peripherals,
 };
 use crate::hardware_controllers::{
-    AUDIO_BUF_BYTES, AudioController, Axp2101Controller, Es8311AudioController, SharedI2cBus,
-    SoundEffect, StripFramebuffer,
+    AUDIO_BUF_BYTES, AudioController, Axp2101Controller, Es8311AudioController, SPI_DMA_TX_BYTES,
+    STAGE_BUF_BYTES, SharedI2cBus, SoundEffect, StripFramebuffer,
 };
 use crate::round_robin_select::{PollFirst2, unbiased_select_slice};
 use crate::state::effect::{Event, TimerEvent};
@@ -32,7 +32,7 @@ use embassy_sync::mutex::Mutex;
 use embassy_sync::signal::Signal;
 use embassy_time::Instant;
 use esp_hal::clock::CpuClock;
-use esp_hal::dma_tx_buffer;
+use esp_hal::{dma_rx_buffer, dma_tx_buffer};
 use esp_hal::gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull};
 use esp_hal::i2c::master::{Config as I2cConfig, I2c};
 use esp_hal::i2s::master::{Channels, DataFormat, I2s, TdmConfig};
@@ -56,6 +56,7 @@ const MESSAGE_CHANNEL_SIZE: usize = 32;
 const MAX_EFFECTS: usize = 32;
 
 static STRIP_FB: StaticCell<StripFramebuffer> = StaticCell::new();
+static STAGE_BUF: StaticCell<[u8; STAGE_BUF_BYTES]> = StaticCell::new();
 static I2C_BUS: StaticCell<SharedI2cBus> = StaticCell::new();
 static MESSAGE_CHANNEL: Channel<CriticalSectionRawMutex, Event, MESSAGE_CHANNEL_SIZE> =
     Channel::new();
@@ -100,7 +101,9 @@ async fn main(spawner: Spawner) -> ! {
     Es8311AudioController::init_codec(&mut i2c);
     let i2c_bus = I2C_BUS.init(Mutex::new(i2c.into_async()));
 
-    // 2. Configure QSPI on SPI2 for the CO5300 AMOLED
+    // 2. Configure QSPI on SPI2 with DMA for the CO5300 AMOLED
+    let spi_rx_buf = dma_rx_buffer!(64).unwrap();
+    let spi_tx_buf = dma_tx_buffer!(SPI_DMA_TX_BYTES).unwrap();
     let spi = Spi::new(
         peripherals.spi2,
         SpiConfig::default()
@@ -113,7 +116,10 @@ async fn main(spawner: Spawner) -> ! {
     .with_sio0(peripherals.lcd_sio0_pin)
     .with_sio1(peripherals.lcd_sio1_pin)
     .with_sio2(peripherals.lcd_sio2_pin)
-    .with_sio3(peripherals.lcd_sio3_pin);
+    .with_sio3(peripherals.lcd_sio3_pin)
+    .with_dma(peripherals.dma_ch1)
+    .with_buffers(spi_rx_buf, spi_tx_buf)
+    .into_async();
 
     // 3. Configure I2S0 TX for the ES8311 audio codec
     let i2s = I2s::new(
@@ -146,7 +152,8 @@ async fn main(spawner: Spawner) -> ! {
 
     let audio_controller = AudioController;
     let fb = STRIP_FB.init(StripFramebuffer::new());
-    spawner.spawn(display_manager(spi, fb).unwrap());
+    let stage_buf = STAGE_BUF.init([0u8; STAGE_BUF_BYTES]);
+    spawner.spawn(display_manager(spi, fb, stage_buf).unwrap());
     spawner.spawn(touch_manager(i2c_bus, tp_rst, tp_int, MESSAGE_CHANNEL.sender()).unwrap());
     spawner.spawn(
         audio_manager(i2s_tx, audio_tx_buf, audio_controller.get_signal()).unwrap(),

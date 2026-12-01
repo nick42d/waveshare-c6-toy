@@ -6,7 +6,7 @@ use crate::config_consts::{
 };
 use crate::hardware_controllers::{
     Co5300DisplayController, Cst9220TouchController, Es8311AudioController, Qmi8658ImuController,
-    SharedI2cBus, SoundEffect, StripFramebuffer,
+    STAGE_BUF_BYTES, SharedI2cBus, SoundEffect, StripFramebuffer,
 };
 use crate::state::effect::{ButtonEvent, Event, ImuEvent, TouchEvent};
 use crate::{DISPLAY_SIGNAL, MESSAGE_CHANNEL_SIZE};
@@ -18,14 +18,15 @@ use embassy_time::Timer;
 use esp_hal::dma::DmaTxBuf;
 use esp_hal::gpio::{Input, Output};
 use esp_hal::i2s::master::I2sTx;
-use esp_hal::spi::master::Spi;
+use esp_hal::spi::master::SpiDma;
 
 #[embassy_executor::task]
 pub async fn display_manager(
-    spi: Spi<'static, esp_hal::Blocking>,
+    spi: SpiDma<'static, esp_hal::Async>,
     fb: &'static mut StripFramebuffer,
+    stage_buf: &'static mut [u8; STAGE_BUF_BYTES],
 ) {
-    let mut display = Co5300DisplayController::new(spi, fb);
+    let mut display = Co5300DisplayController::new(spi, fb, stage_buf);
     display.init().await;
     info!("AMOLED initialized");
 
@@ -33,7 +34,7 @@ pub async fn display_manager(
 
     loop {
         let next_frame = DISPLAY_SIGNAL.wait().await;
-        render_frame(&mut display, last_drawn.as_deref(), &next_frame);
+        render_frame(&mut display, last_drawn.as_deref(), &next_frame).await;
         match last_drawn {
             Some(ref mut boxed) => **boxed = next_frame,
             None => last_drawn = Some(alloc::boxed::Box::new(next_frame)),
@@ -41,7 +42,7 @@ pub async fn display_manager(
     }
 }
 
-fn render_frame(
+async fn render_frame(
     display: &mut Co5300DisplayController<'_>,
     last_drawn: Option<&DisplayState>,
     next_frame: &DisplayState,
@@ -67,23 +68,29 @@ fn render_frame(
                 || prev_sheets != sheets_popped
                 || prev_sound != sound_enabled
             {
-                display.draw_region(header_rect(), |target| {
-                    draw_header(*popped_count, *sheets_popped, *sound_enabled, target);
-                });
+                display
+                    .draw_region(header_rect(), |target| {
+                        draw_header(*popped_count, *sheets_popped, *sound_enabled, target);
+                    })
+                    .await;
             }
             for (i, (prev, curr)) in prev_bubbles.iter().zip(bubbles.iter()).enumerate() {
                 if prev != curr {
-                    display.draw_region(bubble_cell_rect(*sheet_origin, i), |target| {
-                        draw_bubble(*sheet_origin, i, *curr, target);
-                    });
+                    display
+                        .draw_region(bubble_cell_rect(*sheet_origin, i), |target| {
+                            draw_bubble(*sheet_origin, i, *curr, target);
+                        })
+                        .await;
                 }
             }
         }
         _ => {
-            display.draw_full_screen(|target| {
-                let clip = target.strip_rect();
-                draw(next_frame, clip, target);
-            });
+            display
+                .draw_full_screen(|target| {
+                    let clip = target.strip_rect();
+                    draw(next_frame, clip, target);
+                })
+                .await;
         }
     }
 }

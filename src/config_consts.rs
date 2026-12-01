@@ -4,8 +4,8 @@ use embedded_graphics::{
     prelude::{RgbColor, WebColors},
 };
 use esp_hal::peripherals::{
-    DMA_CH0, FROM_CPU_INTR0, GPIO0, GPIO1, GPIO2, GPIO3, GPIO4, GPIO5, GPIO7, GPIO8, GPIO10,
-    GPIO11, GPIO15, GPIO19, GPIO20, GPIO22, GPIO23, I2C0, I2S0, RNG, SPI2, TIMG0,
+    DMA_CH0, DMA_CH1, FROM_CPU_INTR0, GPIO0, GPIO1, GPIO2, GPIO3, GPIO4, GPIO5, GPIO7, GPIO8,
+    GPIO10, GPIO11, GPIO15, GPIO19, GPIO20, GPIO22, GPIO23, I2C0, I2S0, RNG, SPI2, TIMG0,
 };
 
 // Hardware addresses and bus speeds
@@ -73,6 +73,7 @@ pub struct WaveshareC6Peripherals {
     pub spi2: SPI2<'static>,
     pub i2s0: I2S0<'static>,
     pub dma_ch0: DMA_CH0<'static>,
+    pub dma_ch1: DMA_CH1<'static>,
     pub rng: RNG<'static>,
 
     pub lcd_sck_pin: GPIO0<'static>,
@@ -104,6 +105,7 @@ pub const fn assign_peripherals(
         spi2: peripherals.SPI2,
         i2s0: peripherals.I2S0,
         dma_ch0: peripherals.DMA_CH0,
+        dma_ch1: peripherals.DMA_CH1,
         rng: peripherals.RNG,
         lcd_sck_pin: peripherals.GPIO0,
         lcd_sio0_pin: peripherals.GPIO1,
