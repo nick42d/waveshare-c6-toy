@@ -30,16 +30,29 @@ pub const SHEET_MIN_Y: i32 = 76;
 pub const SHEET_MAX_Y: i32 = 136;
 pub const V2_CELL_SIZE: i32 = 64;
 pub const V2_BUBBLE_DIAMETER: u32 = 52;
+pub const FULL_GRID_COLS: usize = 9;
+pub const FULL_GRID_ROWS: usize = 9;
+pub const MAX_BUBBLES: usize = FULL_GRID_COLS * FULL_GRID_ROWS;
+pub const FULL_CELL_SIZE: i32 = 66;
+pub const FULL_ROW_STEP: i32 = 58;
+pub const FULL_BUBBLE_DIAMETER: u32 = 56;
 pub const HEADER_H: u32 = 64;
 
 // Timing, IMU, and brightness
 pub const POP_ANIM_STEPS: u8 = 5;
 pub const POP_ANIM_STEP_DUR: Duration = Duration::from_millis(75);
+pub const RESET_WAVE_STEP_DUR: Duration = Duration::from_millis(45);
+pub const COMBO_WINDOW: Duration = Duration::from_millis(450);
+pub const MAX_COMBO: u8 = 12;
 pub const DISPLAY_BRIGHTNESS_ON: u8 = 0xFF;
 pub const TOUCH_POLL_INTERVAL: Duration = Duration::from_millis(20);
+pub const BATTERY_POLL_INTERVAL: Duration = Duration::from_secs(1);
 pub const BUTTON_DEBOUNCE_DUR: Duration = Duration::from_millis(50);
 pub const SHAKE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 pub const SHAKE_COOLDOWN_DUR: Duration = Duration::from_millis(1000);
+pub const TILT_UPDATE_INTERVAL: Duration = Duration::from_millis(120);
+pub const TILT_STEP_LSB: i16 = 450;
+pub const TILT_HYSTERESIS_LSB: i16 = 220;
 // 2.3g threshold at +/-8g (4096 LSB/g): (4096 * 23 / 10)^2 = 9420^2
 pub const SHAKE_MAG_SQ_THRESHOLD: i64 = (4096 * 23 / 10) * (4096 * 23 / 10);
 
@@ -50,6 +63,9 @@ pub const SHEET_BORDER_COLOUR: Rgb565 = Rgb565::new(10, 28, 25);
 pub const HEADER_BG_COLOUR: Rgb565 = Rgb565::new(3, 8, 6);
 pub const HEADER_TEXT_COLOUR: Rgb565 = Rgb565::WHITE;
 pub const HEADER_ACCENT_COLOUR: Rgb565 = Rgb565::CSS_AQUAMARINE;
+pub const BATTERY_OK_COLOUR: Rgb565 = Rgb565::CSS_LIME_GREEN;
+pub const BATTERY_LOW_COLOUR: Rgb565 = Rgb565::CSS_TOMATO;
+pub const BATTERY_BOLT_COLOUR: Rgb565 = Rgb565::CSS_GOLD;
 pub const SPEAKER_ON_COLOUR: Rgb565 = Rgb565::CSS_AQUAMARINE;
 pub const SPEAKER_OFF_COLOUR: Rgb565 = Rgb565::CSS_TOMATO;
 pub const BUBBLE_FILL_COLOUR: Rgb565 = Rgb565::new(6, 26, 24);
@@ -63,6 +79,14 @@ pub const BUBBLE_POPPING_SPARK_COLOUR: Rgb565 = Rgb565::WHITE;
 pub const BUBBLE_POPPED_FILL_COLOUR: Rgb565 = Rgb565::new(3, 9, 8);
 pub const BUBBLE_POPPED_RIM_COLOUR: Rgb565 = Rgb565::new(7, 16, 14);
 pub const CELEBRATION_TEXT_COLOUR: Rgb565 = Rgb565::CSS_GOLD;
+pub const CONFETTI_COLOURS: [Rgb565; 6] = [
+    Rgb565::CSS_AQUAMARINE,
+    Rgb565::CSS_GOLD,
+    Rgb565::CSS_CYAN,
+    Rgb565::CSS_HOT_PINK,
+    Rgb565::CSS_LIGHT_GREEN,
+    Rgb565::CSS_ORANGE,
+];
 
 // By constraining all peripherals used in the project to this struct, it gives
 // the reader a single source of truth for connecting wiring.

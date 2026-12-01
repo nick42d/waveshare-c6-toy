@@ -103,8 +103,6 @@ pub struct Co5300DisplayController<'a> {
     spi: SpiDma<'a, esp_hal::Async>,
     framebuffer: &'a mut StripFramebuffer,
     stage_buf: &'a mut [u8; STAGE_BUF_BYTES],
-    is_sleeping: bool,
-    current_brightness: u8,
 }
 
 impl<'a> Co5300DisplayController<'a> {
@@ -117,8 +115,6 @@ impl<'a> Co5300DisplayController<'a> {
             spi,
             framebuffer,
             stage_buf,
-            is_sleeping: false,
-            current_brightness: DISPLAY_BRIGHTNESS_ON,
         }
     }
 
@@ -149,30 +145,6 @@ impl<'a> Co5300DisplayController<'a> {
         self.cmd(0x63, &[0xFF]).await; // Max HBM brightness
         self.cmd(0x29, &[]).await; // Display On
         Timer::after(Duration::from_millis(20)).await;
-        self.is_sleeping = false;
-        self.current_brightness = DISPLAY_BRIGHTNESS_ON;
-    }
-
-    pub async fn turn_off_display(&mut self) {
-        if self.current_brightness != 0 {
-            self.current_brightness = 0;
-            self.cmd(0x51, &[0]).await;
-        }
-        if !self.is_sleeping {
-            self.is_sleeping = true;
-            self.cmd(0x28, &[]).await; // Display Off
-        }
-    }
-
-    pub async fn turn_on_display(&mut self, brightness: u8) {
-        if self.is_sleeping {
-            self.is_sleeping = false;
-            self.cmd(0x29, &[]).await; // Display On
-        }
-        if self.current_brightness != brightness {
-            self.current_brightness = brightness;
-            self.cmd(0x51, &[brightness]).await;
-        }
     }
 
     /// Render the entire 480x480 screen in 32px horizontal strips.
