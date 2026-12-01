@@ -2,11 +2,13 @@ use crate::bubble_wrap_ui::{
     DisplayState, bubble_cell_rect, draw, draw_bubble, draw_header, header_rect,
 };
 use crate::config_consts::{
-    BUTTON_DEBOUNCE_DUR, SHAKE_COOLDOWN_DUR, SHAKE_POLL_INTERVAL, TOUCH_POLL_INTERVAL,
+    BATTERY_POLL_INTERVAL, BUTTON_DEBOUNCE_DUR, SHAKE_COOLDOWN_DUR, SHAKE_POLL_INTERVAL,
+    TOUCH_POLL_INTERVAL,
 };
 use crate::hardware_controllers::{
-    Co5300DisplayController, Cst9220TouchController, Es8311AudioController, Qmi8658ImuController,
-    STAGE_BUF_BYTES, SharedI2cBus, SoundEffect, StripFramebuffer,
+    Axp2101Controller, BatteryInfo, Co5300DisplayController, Cst9220TouchController,
+    Es8311AudioController, Qmi8658ImuController, STAGE_BUF_BYTES, SharedI2cBus, SoundEffect,
+    StripFramebuffer,
 };
 use crate::state::effect::{ButtonEvent, Event, ImuEvent, TouchEvent};
 use crate::{DISPLAY_SIGNAL, MESSAGE_CHANNEL_SIZE};
@@ -54,6 +56,7 @@ async fn render_frame(
                 popped_count: prev_popped,
                 sheets_popped: prev_sheets,
                 sound_enabled: prev_sound,
+                battery: prev_battery,
                 sheet_origin: prev_origin,
             }),
             DisplayState::Playing {
@@ -61,16 +64,24 @@ async fn render_frame(
                 popped_count,
                 sheets_popped,
                 sound_enabled,
+                battery,
                 sheet_origin,
             },
         ) if prev_origin == sheet_origin => {
             if prev_popped != popped_count
                 || prev_sheets != sheets_popped
                 || prev_sound != sound_enabled
+                || prev_battery != battery
             {
                 display
                     .draw_region(header_rect(), |target| {
-                        draw_header(*popped_count, *sheets_popped, *sound_enabled, target);
+                        draw_header(
+                            *popped_count,
+                            *sheets_popped,
+                            *sound_enabled,
+                            *battery,
+                            target,
+                        );
                     })
                     .await;
             }
@@ -207,5 +218,31 @@ pub async fn imu_manager(
                 warn!("QMI8658 read error: {}", e);
             }
         }
+    }
+}
+
+#[embassy_executor::task]
+pub async fn battery_monitor(
+    i2c_bus: &'static SharedI2cBus,
+    tx: Sender<'static, CriticalSectionRawMutex, Event, MESSAGE_CHANNEL_SIZE>,
+) {
+    let mut last_sent: Option<BatteryInfo> = None;
+    loop {
+        let reading = {
+            let mut i2c = i2c_bus.lock().await;
+            Axp2101Controller::read_battery(&mut i2c).await
+        };
+        match reading {
+            Ok(info) => {
+                if last_sent != Some(info) {
+                    last_sent = Some(info);
+                    tx.send(Event::BatteryMonitorUpdate(info)).await;
+                }
+            }
+            Err(e) => {
+                warn!("AXP2101 battery read error: {}", e);
+            }
+        }
+        Timer::after(BATTERY_POLL_INTERVAL).await;
     }
 }

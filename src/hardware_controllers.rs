@@ -4,7 +4,7 @@ use esp_hal::i2c::master::I2c;
 
 pub type SharedI2cBus = Mutex<CriticalSectionRawMutex, I2c<'static, esp_hal::Async>>;
 
-pub use axp2101::Axp2101Controller;
+pub use axp2101::{Axp2101Controller, BatteryInfo};
 pub use co5300_display::{
     Co5300DisplayController, SPI_DMA_TX_BYTES, STAGE_BUF_BYTES, StripFramebuffer,
 };

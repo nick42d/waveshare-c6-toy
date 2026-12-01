@@ -19,7 +19,8 @@ use crate::round_robin_select::{PollFirst2, unbiased_select_slice};
 use crate::state::effect::{Event, TimerEvent};
 use crate::state::{State, output_state};
 use crate::tasks::{
-    audio_manager, display_manager, imu_manager, sound_button_manager, touch_manager,
+    audio_manager, battery_monitor, display_manager, imu_manager, sound_button_manager,
+    touch_manager,
 };
 use crate::utils::{TimerFuture, timer_future_at};
 use defmt::{debug, error, info};
@@ -160,6 +161,7 @@ async fn main(spawner: Spawner) -> ! {
     );
     spawner.spawn(sound_button_manager(key_btn, MESSAGE_CHANNEL.sender()).unwrap());
     spawner.spawn(imu_manager(i2c_bus, MESSAGE_CHANNEL.sender()).unwrap());
+    spawner.spawn(battery_monitor(i2c_bus, MESSAGE_CHANNEL.sender()).unwrap());
 
     info!("Tasks spawned");
 

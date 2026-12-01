@@ -1,12 +1,13 @@
 use crate::config_consts::{
-    BACKGROUND_COLOUR, BUBBLE_CORE_COLOUR, BUBBLE_FILL_COLOUR, BUBBLE_HIGHLIGHT_COLOUR,
-    BUBBLE_POPPED_FILL_COLOUR, BUBBLE_POPPED_RIM_COLOUR, BUBBLE_POPPING_FLASH_COLOUR,
-    BUBBLE_POPPING_RING_COLOUR, BUBBLE_POPPING_SPARK_COLOUR, BUBBLE_RIM_COLOUR,
-    BUBBLE_SHADOW_COLOUR, CELEBRATION_TEXT_COLOUR, DISPLAY_H, DISPLAY_W, GRID_COLS, GRID_ROWS,
-    HEADER_ACCENT_COLOUR, HEADER_BG_COLOUR, HEADER_H, HEADER_TEXT_COLOUR, SHEET_BG_COLOUR,
-    SHEET_BORDER_COLOUR, SHEET_PADDING, SPEAKER_OFF_COLOUR, SPEAKER_ON_COLOUR, TOTAL_BUBBLES,
-    V2_BUBBLE_DIAMETER, V2_CELL_SIZE,
+    BACKGROUND_COLOUR, BATTERY_BOLT_COLOUR, BATTERY_LOW_COLOUR, BATTERY_OK_COLOUR,
+    BUBBLE_CORE_COLOUR, BUBBLE_FILL_COLOUR, BUBBLE_HIGHLIGHT_COLOUR, BUBBLE_POPPED_FILL_COLOUR,
+    BUBBLE_POPPED_RIM_COLOUR, BUBBLE_POPPING_FLASH_COLOUR, BUBBLE_POPPING_RING_COLOUR,
+    BUBBLE_POPPING_SPARK_COLOUR, BUBBLE_RIM_COLOUR, BUBBLE_SHADOW_COLOUR, CELEBRATION_TEXT_COLOUR,
+    DISPLAY_H, DISPLAY_W, GRID_COLS, GRID_ROWS, HEADER_ACCENT_COLOUR, HEADER_BG_COLOUR, HEADER_H,
+    HEADER_TEXT_COLOUR, SHEET_BG_COLOUR, SHEET_BORDER_COLOUR, SHEET_PADDING, SPEAKER_OFF_COLOUR,
+    SPEAKER_ON_COLOUR, TOTAL_BUBBLES, V2_BUBBLE_DIAMETER, V2_CELL_SIZE,
 };
+use crate::hardware_controllers::BatteryInfo;
 use core::fmt::Write;
 use embedded_graphics::{
     mono_font::{MonoTextStyle, ascii::FONT_10X20},
@@ -45,6 +46,7 @@ pub enum DisplayState {
         popped_count: u8,
         sheets_popped: u32,
         sound_enabled: bool,
+        battery: Option<BatteryInfo>,
         sheet_origin: SheetOrigin,
     },
     AllPopped {
@@ -82,21 +84,7 @@ pub const fn bubble_cell_rect(origin: SheetOrigin, index: usize) -> Rectangle {
     )
 }
 
-<<<<<<< HEAD
-pub fn hit_test_bubble(x: u16, y: u16) -> Option<usize> {
-    let origin = default_sheet_origin();
-=======
-pub fn hit_test_reset_button(x: u16, y: u16) -> bool {
-    let x = x as i32;
-    let y = y as i32;
-    x >= RESET_BTN_X
-        && x < RESET_BTN_X + RESET_BTN_W as i32
-        && y >= RESET_BTN_Y
-        && y < RESET_BTN_Y + RESET_BTN_H as i32
-}
-
 pub fn hit_test_bubble(origin: SheetOrigin, x: u16, y: u16) -> Option<usize> {
->>>>>>> b773beb (Randomise bubble wrap sheet position each round)
     let x = x as i32;
     let y = y as i32;
     if y < origin.y {
@@ -147,13 +135,20 @@ where
             popped_count,
             sheets_popped,
             sound_enabled,
+            battery,
             sheet_origin,
         } => {
             clip.into_styled(PrimitiveStyle::with_fill(BACKGROUND_COLOUR))
                 .draw(display)
                 .unwrap();
             if rects_overlap(header_rect(), clip) {
-                draw_header(*popped_count, *sheets_popped, *sound_enabled, display);
+                draw_header(
+                    *popped_count,
+                    *sheets_popped,
+                    *sound_enabled,
+                    *battery,
+                    display,
+                );
             }
             if rects_overlap(sheet_rect(*sheet_origin), clip) {
                 draw_sheet_background(*sheet_origin, display);
@@ -183,8 +178,13 @@ where
     }
 }
 
-pub fn draw_header<D>(popped_count: u8, sheets_popped: u32, sound_enabled: bool, display: &mut D)
-where
+pub fn draw_header<D>(
+    popped_count: u8,
+    sheets_popped: u32,
+    sound_enabled: bool,
+    battery: Option<BatteryInfo>,
+    display: &mut D,
+) where
     D: DrawTarget<Color = Rgb565>,
     D::Error: core::fmt::Debug,
 {
@@ -207,7 +207,91 @@ where
     Text::new(&sheets_str, Point::new(28, 52), sub_style)
         .draw(display)
         .unwrap();
+    draw_battery_icon(battery, display);
     draw_speaker_icon(sound_enabled, display);
+}
+
+fn draw_battery_icon<D>(battery: Option<BatteryInfo>, display: &mut D)
+where
+    D: DrawTarget<Color = Rgb565>,
+    D::Error: core::fmt::Debug,
+{
+    let Some(info) = battery else {
+        return;
+    };
+
+    let bx = 332;
+    let by = 25;
+    let bw = 36u32;
+    let bh = 18u32;
+
+    Rectangle::new(Point::new(bx, by), Size::new(bw, bh))
+        .into_styled(PrimitiveStyle::with_stroke(HEADER_TEXT_COLOUR, 1))
+        .draw(display)
+        .unwrap();
+    Rectangle::new(Point::new(bx + bw as i32, by + 5), Size::new(3, 8))
+        .into_styled(PrimitiveStyle::with_fill(HEADER_TEXT_COLOUR))
+        .draw(display)
+        .unwrap();
+
+    let mut label = heapless::String::<6>::new();
+    let label_colour = if info.present {
+        let fill_colour = if info.percent <= 20 {
+            BATTERY_LOW_COLOUR
+        } else {
+            BATTERY_OK_COLOUR
+        };
+        let max_fill = bw - 4;
+        let fill_w = (max_fill * info.percent as u32 / 100)
+            .max(if info.percent > 0 { 2 } else { 0 });
+        if fill_w > 0 {
+            Rectangle::new(Point::new(bx + 2, by + 2), Size::new(fill_w, bh - 4))
+                .into_styled(PrimitiveStyle::with_fill(fill_colour))
+                .draw(display)
+                .unwrap();
+        }
+        core::write!(&mut label, "{}%", info.percent).unwrap();
+        HEADER_TEXT_COLOUR
+    } else {
+        label.push_str("USB").unwrap();
+        HEADER_ACCENT_COLOUR
+    };
+
+    Text::with_alignment(
+        &label,
+        Point::new(bx - 8, by + 15),
+        MonoTextStyle::new(&FONT_10X20, label_colour),
+        Alignment::Right,
+    )
+    .draw(display)
+    .unwrap();
+
+    if info.charging {
+        draw_charging_bolt(bx + bw as i32 + 7, by - 1, display);
+    }
+}
+
+fn draw_charging_bolt<D>(lx: i32, ly: i32, display: &mut D)
+where
+    D: DrawTarget<Color = Rgb565>,
+    D::Error: core::fmt::Debug,
+{
+    Triangle::new(
+        Point::new(lx + 5, ly),
+        Point::new(lx, ly + 10),
+        Point::new(lx + 6, ly + 10),
+    )
+    .into_styled(PrimitiveStyle::with_fill(BATTERY_BOLT_COLOUR))
+    .draw(display)
+    .unwrap();
+    Triangle::new(
+        Point::new(lx + 4, ly + 8),
+        Point::new(lx + 10, ly + 8),
+        Point::new(lx + 4, ly + 19),
+    )
+    .into_styled(PrimitiveStyle::with_fill(BATTERY_BOLT_COLOUR))
+    .draw(display)
+    .unwrap();
 }
 
 fn draw_speaker_icon<D>(sound_enabled: bool, display: &mut D)
@@ -273,41 +357,7 @@ where
     }
 }
 
-<<<<<<< HEAD
-fn draw_sheet_background<D>(origin: Point, display: &mut D)
-=======
-fn draw_reset_button<D>(display: &mut D)
-where
-    D: DrawTarget<Color = Rgb565>,
-    D::Error: core::fmt::Debug,
-{
-    let rect = Rectangle::new(
-        Point::new(RESET_BTN_X, RESET_BTN_Y),
-        Size::new(RESET_BTN_W, RESET_BTN_H),
-    );
-    let style = PrimitiveStyleBuilder::new()
-        .fill_color(RESET_BTN_BG_COLOUR)
-        .stroke_color(RESET_BTN_BORDER_COLOUR)
-        .stroke_width(2)
-        .build();
-    RoundedRectangle::with_equal_corners(rect, Size::new(10, 10))
-        .into_styled(style)
-        .draw(display)
-        .unwrap();
-
-    let label_style = MonoTextStyle::new(&FONT_10X20, HEADER_TEXT_COLOUR);
-    Text::with_alignment(
-        "Reset",
-        Point::new(RESET_BTN_X + RESET_BTN_W as i32 / 2, RESET_BTN_Y + 24),
-        label_style,
-        Alignment::Center,
-    )
-    .draw(display)
-    .unwrap();
-}
-
 fn draw_sheet_background<D>(origin: SheetOrigin, display: &mut D)
->>>>>>> b773beb (Randomise bubble wrap sheet position each round)
 where
     D: DrawTarget<Color = Rgb565>,
     D::Error: core::fmt::Debug,

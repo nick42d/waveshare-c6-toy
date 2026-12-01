@@ -2,6 +2,7 @@ use crate::{
     DISPLAY_SIGNAL,
     bubble_wrap_ui::{BubbleVisual, DisplayState, SheetOrigin},
     config_consts::{SHEET_MAX_X, SHEET_MAX_Y, SHEET_MIN_X, SHEET_MIN_Y, TOTAL_BUBBLES},
+    hardware_controllers::BatteryInfo,
 };
 use embassy_time::Instant;
 
@@ -41,6 +42,7 @@ pub struct State {
     pub sheets_popped: u32,
     pub total_popped: u32,
     pub sound_enabled: bool,
+    pub battery: Option<BatteryInfo>,
     pub sheet_origin: SheetOrigin,
     rng_state: u32,
     pub round_started_at: Option<Instant>,
@@ -60,6 +62,7 @@ impl State {
             sheets_popped: 0,
             total_popped: 0,
             sound_enabled: true,
+            battery: None,
             sheet_origin,
             rng_state,
             round_started_at: None,
@@ -108,6 +111,7 @@ impl State {
                     popped_count,
                     sheets_popped: self.sheets_popped,
                     sound_enabled: self.sound_enabled,
+                    battery: self.battery,
                     sheet_origin: self.sheet_origin,
                 }
             }

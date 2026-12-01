@@ -2,7 +2,7 @@ use crate::{
     PlaySound, StartPopAnimTimer,
     bubble_wrap_ui::hit_test_bubble,
     config_consts::{POP_ANIM_STEP_DUR, POP_ANIM_STEPS},
-    hardware_controllers::SoundEffect,
+    hardware_controllers::{BatteryInfo, SoundEffect},
     state::{BubbleState, ScreenShown, State},
 };
 use effect_lite::Effect;
@@ -13,6 +13,7 @@ pub enum Event {
     Touch(TouchEvent),
     Button(ButtonEvent),
     Imu(ImuEvent),
+    BatteryMonitorUpdate(BatteryInfo),
     Timer(TimerEvent),
 }
 
@@ -86,6 +87,9 @@ impl Effect<&mut State> for Event {
                 }
             },
             Event::Touch(TouchEvent::Released) => {}
+            Event::BatteryMonitorUpdate(info) => {
+                state.battery = Some(info);
+            }
             Event::Timer(TimerEvent::PopAnimStep { index, started_at }) => {
                 (pop_anim_effect, sound_effect) = resolve_pop_anim_step(index, started_at, state);
             }
