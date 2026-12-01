@@ -156,14 +156,15 @@ async fn main(spawner: Spawner) -> ! {
 
     info!("Tasks spawned");
 
-    let mut state = State::default();
+    let _rng_periph = peripherals.rng;
+    let rng = Rng::new();
+
+    let mut state = State::new(rng.random());
     output_state(&mut state);
 
     let rx = MESSAGE_CHANNEL.receiver();
     let mut poll_first = PollFirst2::A;
     let mut futures_executor = heapless::Vec::<TimerFuture<Event>, MAX_EFFECTS>::new();
-    let _rng_periph = peripherals.rng;
-    let rng = Rng::new();
 
     info!("Initial UI drawn, entering event loop");
 

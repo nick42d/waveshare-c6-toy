@@ -60,7 +60,7 @@ impl Effect<&mut State> for Event {
             Event::Touch(TouchEvent::Point { x, y }) => match state.screen_shown {
                 ScreenShown::AllPopped => {}
                 ScreenShown::Playing => {
-                    if let Some(index) = hit_test_bubble(x, y)
+                    if let Some(index) = hit_test_bubble(state.sheet_origin, x, y)
                         && state.bubbles[index] == BubbleState::Unpopped
                     {
                         let now = Instant::now();

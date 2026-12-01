@@ -2,10 +2,10 @@ use crate::config_consts::{
     BACKGROUND_COLOUR, BUBBLE_CORE_COLOUR, BUBBLE_FILL_COLOUR, BUBBLE_HIGHLIGHT_COLOUR,
     BUBBLE_POPPED_FILL_COLOUR, BUBBLE_POPPED_RIM_COLOUR, BUBBLE_POPPING_FLASH_COLOUR,
     BUBBLE_POPPING_RING_COLOUR, BUBBLE_POPPING_SPARK_COLOUR, BUBBLE_RIM_COLOUR,
-    BUBBLE_SHADOW_COLOUR, CELEBRATION_TEXT_COLOUR, DEFAULT_SHEET_ORIGIN_X, DEFAULT_SHEET_ORIGIN_Y,
-    DISPLAY_H, DISPLAY_W, GRID_COLS, GRID_ROWS, HEADER_ACCENT_COLOUR, HEADER_BG_COLOUR, HEADER_H,
-    HEADER_TEXT_COLOUR, SHEET_BG_COLOUR, SHEET_BORDER_COLOUR, SHEET_PADDING, SPEAKER_OFF_COLOUR,
-    SPEAKER_ON_COLOUR, TOTAL_BUBBLES, V2_BUBBLE_DIAMETER, V2_CELL_SIZE,
+    BUBBLE_SHADOW_COLOUR, CELEBRATION_TEXT_COLOUR, DISPLAY_H, DISPLAY_W, GRID_COLS, GRID_ROWS,
+    HEADER_ACCENT_COLOUR, HEADER_BG_COLOUR, HEADER_H, HEADER_TEXT_COLOUR, SHEET_BG_COLOUR,
+    SHEET_BORDER_COLOUR, SHEET_PADDING, SPEAKER_OFF_COLOUR, SPEAKER_ON_COLOUR, TOTAL_BUBBLES,
+    V2_BUBBLE_DIAMETER, V2_CELL_SIZE,
 };
 use core::fmt::Write;
 use embedded_graphics::{
@@ -26,6 +26,18 @@ pub enum BubbleVisual {
     Popped,
 }
 
+#[derive(Copy, Clone, PartialEq, Eq, Debug, defmt::Format)]
+pub struct SheetOrigin {
+    pub x: i32,
+    pub y: i32,
+}
+
+impl SheetOrigin {
+    pub const fn to_point(self) -> Point {
+        Point::new(self.x, self.y)
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, defmt::Format)]
 pub enum DisplayState {
     Playing {
@@ -33,6 +45,7 @@ pub enum DisplayState {
         popped_count: u8,
         sheets_popped: u32,
         sound_enabled: bool,
+        sheet_origin: SheetOrigin,
     },
     AllPopped {
         sheets_popped: u32,
@@ -44,11 +57,7 @@ pub const fn header_rect() -> Rectangle {
     Rectangle::new(Point::zero(), Size::new(DISPLAY_W as u32, HEADER_H))
 }
 
-pub const fn default_sheet_origin() -> Point {
-    Point::new(DEFAULT_SHEET_ORIGIN_X, DEFAULT_SHEET_ORIGIN_Y)
-}
-
-pub const fn sheet_rect(origin: Point) -> Rectangle {
+pub const fn sheet_rect(origin: SheetOrigin) -> Rectangle {
     let width = (GRID_COLS as i32 * V2_CELL_SIZE + V2_CELL_SIZE / 2 + SHEET_PADDING * 2) as u32;
     let height = (GRID_ROWS as i32 * V2_CELL_SIZE + SHEET_PADDING * 2) as u32;
     Rectangle::new(
@@ -57,8 +66,7 @@ pub const fn sheet_rect(origin: Point) -> Rectangle {
     )
 }
 
-pub const fn bubble_cell_rect(index: usize) -> Rectangle {
-    let origin = default_sheet_origin();
+pub const fn bubble_cell_rect(origin: SheetOrigin, index: usize) -> Rectangle {
     let col = (index % GRID_COLS) as i32;
     let row = (index / GRID_COLS) as i32;
     let stagger_x = if row % 2 == 1 { V2_CELL_SIZE / 2 } else { 0 };
@@ -71,8 +79,21 @@ pub const fn bubble_cell_rect(index: usize) -> Rectangle {
     )
 }
 
+<<<<<<< HEAD
 pub fn hit_test_bubble(x: u16, y: u16) -> Option<usize> {
     let origin = default_sheet_origin();
+=======
+pub fn hit_test_reset_button(x: u16, y: u16) -> bool {
+    let x = x as i32;
+    let y = y as i32;
+    x >= RESET_BTN_X
+        && x < RESET_BTN_X + RESET_BTN_W as i32
+        && y >= RESET_BTN_Y
+        && y < RESET_BTN_Y + RESET_BTN_H as i32
+}
+
+pub fn hit_test_bubble(origin: SheetOrigin, x: u16, y: u16) -> Option<usize> {
+>>>>>>> b773beb (Randomise bubble wrap sheet position each round)
     let x = x as i32;
     let y = y as i32;
     if y < origin.y {
@@ -118,12 +139,13 @@ where
             popped_count,
             sheets_popped,
             sound_enabled,
+            sheet_origin,
         } => {
             display.clear(BACKGROUND_COLOUR).unwrap();
             draw_header(*popped_count, *sheets_popped, *sound_enabled, display);
-            draw_sheet_background(default_sheet_origin(), display);
+            draw_sheet_background(*sheet_origin, display);
             for (i, visual) in bubbles.iter().enumerate() {
-                draw_bubble(i, *visual, display);
+                draw_bubble(*sheet_origin, i, *visual, display);
             }
         }
         DisplayState::AllPopped {
@@ -225,7 +247,41 @@ where
     }
 }
 
+<<<<<<< HEAD
 fn draw_sheet_background<D>(origin: Point, display: &mut D)
+=======
+fn draw_reset_button<D>(display: &mut D)
+where
+    D: DrawTarget<Color = Rgb565>,
+    D::Error: core::fmt::Debug,
+{
+    let rect = Rectangle::new(
+        Point::new(RESET_BTN_X, RESET_BTN_Y),
+        Size::new(RESET_BTN_W, RESET_BTN_H),
+    );
+    let style = PrimitiveStyleBuilder::new()
+        .fill_color(RESET_BTN_BG_COLOUR)
+        .stroke_color(RESET_BTN_BORDER_COLOUR)
+        .stroke_width(2)
+        .build();
+    RoundedRectangle::with_equal_corners(rect, Size::new(10, 10))
+        .into_styled(style)
+        .draw(display)
+        .unwrap();
+
+    let label_style = MonoTextStyle::new(&FONT_10X20, HEADER_TEXT_COLOUR);
+    Text::with_alignment(
+        "Reset",
+        Point::new(RESET_BTN_X + RESET_BTN_W as i32 / 2, RESET_BTN_Y + 24),
+        label_style,
+        Alignment::Center,
+    )
+    .draw(display)
+    .unwrap();
+}
+
+fn draw_sheet_background<D>(origin: SheetOrigin, display: &mut D)
+>>>>>>> b773beb (Randomise bubble wrap sheet position each round)
 where
     D: DrawTarget<Color = Rgb565>,
     D::Error: core::fmt::Debug,
@@ -241,12 +297,12 @@ where
         .unwrap();
 }
 
-pub fn draw_bubble<D>(index: usize, visual: BubbleVisual, display: &mut D)
+pub fn draw_bubble<D>(origin: SheetOrigin, index: usize, visual: BubbleVisual, display: &mut D)
 where
     D: DrawTarget<Color = Rgb565>,
     D::Error: core::fmt::Debug,
 {
-    let cell = bubble_cell_rect(index);
+    let cell = bubble_cell_rect(origin, index);
     cell.into_styled(PrimitiveStyle::with_fill(SHEET_BG_COLOUR))
         .draw(display)
         .unwrap();

@@ -1,7 +1,7 @@
 use crate::{
     DISPLAY_SIGNAL,
-    bubble_wrap_ui::{BubbleVisual, DisplayState},
-    config_consts::TOTAL_BUBBLES,
+    bubble_wrap_ui::{BubbleVisual, DisplayState, SheetOrigin},
+    config_consts::{SHEET_MAX_X, SHEET_MAX_Y, SHEET_MIN_X, SHEET_MIN_Y, TOTAL_BUBBLES},
 };
 use embassy_time::Instant;
 
@@ -41,26 +41,48 @@ pub struct State {
     pub sheets_popped: u32,
     pub total_popped: u32,
     pub sound_enabled: bool,
+    pub sheet_origin: SheetOrigin,
+    rng_state: u32,
     pub screen_shown: ScreenShown,
     pub last_display_state: Option<DisplayState>,
 }
 
-impl Default for State {
-    fn default() -> Self {
+impl State {
+    #[allow(
+        clippy::large_stack_frames,
+        reason = "constructs top-level State once at startup"
+    )]
+    pub fn new(rng_seed: u32) -> Self {
+        let mut rng_state = if rng_seed == 0 { 0x1234_5678 } else { rng_seed };
+        let sheet_origin = Self::random_sheet_origin_from(&mut rng_state);
         Self {
             bubbles: [BubbleState::Unpopped; TOTAL_BUBBLES],
             sheets_popped: 0,
             total_popped: 0,
             sound_enabled: true,
+            sheet_origin,
+            rng_state,
             screen_shown: ScreenShown::Playing,
             last_display_state: None,
         }
     }
-}
 
-impl State {
+    fn random_sheet_origin_from(rng_state: &mut u32) -> SheetOrigin {
+        let mut x = *rng_state;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        *rng_state = x;
+        let span_x = ((SHEET_MAX_X - SHEET_MIN_X) / 2 + 1) as u32;
+        let span_y = ((SHEET_MAX_Y - SHEET_MIN_Y) / 2 + 1) as u32;
+        let ox = SHEET_MIN_X + (x % span_x) as i32 * 2;
+        let oy = SHEET_MIN_Y + ((x >> 8) % span_y) as i32 * 2;
+        SheetOrigin { x: ox, y: oy }
+    }
+
     pub fn reset_sheet(&mut self) {
         self.bubbles = [BubbleState::Unpopped; TOTAL_BUBBLES];
+        self.sheet_origin = Self::random_sheet_origin_from(&mut self.rng_state);
         self.screen_shown = ScreenShown::Playing;
     }
 
@@ -80,6 +102,7 @@ impl State {
                     popped_count,
                     sheets_popped: self.sheets_popped,
                     sound_enabled: self.sound_enabled,
+                    sheet_origin: self.sheet_origin,
                 }
             }
             ScreenShown::AllPopped => DisplayState::AllPopped {

@@ -29,48 +29,59 @@ pub async fn display_manager(
     display.init().await;
     info!("AMOLED initialized");
 
-    let mut last_drawn: Option<DisplayState> = None;
+    let mut last_drawn: Option<alloc::boxed::Box<DisplayState>> = None;
 
     loop {
         let next_frame = DISPLAY_SIGNAL.wait().await;
+        render_frame(&mut display, last_drawn.as_deref(), &next_frame);
+        match last_drawn {
+            Some(ref mut boxed) => **boxed = next_frame,
+            None => last_drawn = Some(alloc::boxed::Box::new(next_frame)),
+        }
+    }
+}
 
-        match (&last_drawn, &next_frame) {
-            (
-                Some(DisplayState::Playing {
-                    bubbles: prev_bubbles,
-                    popped_count: prev_popped,
-                    sheets_popped: prev_sheets,
-                    sound_enabled: prev_sound,
-                }),
-                DisplayState::Playing {
-                    bubbles,
-                    popped_count,
-                    sheets_popped,
-                    sound_enabled,
-                },
-            ) => {
-                if prev_popped != popped_count
-                    || prev_sheets != sheets_popped
-                    || prev_sound != sound_enabled
-                {
-                    display.draw_region(header_rect(), |target| {
-                        draw_header(*popped_count, *sheets_popped, *sound_enabled, target);
+fn render_frame(
+    display: &mut Co5300DisplayController<'_>,
+    last_drawn: Option<&DisplayState>,
+    next_frame: &DisplayState,
+) {
+    match (last_drawn, next_frame) {
+        (
+            Some(DisplayState::Playing {
+                bubbles: prev_bubbles,
+                popped_count: prev_popped,
+                sheets_popped: prev_sheets,
+                sound_enabled: prev_sound,
+                sheet_origin: prev_origin,
+            }),
+            DisplayState::Playing {
+                bubbles,
+                popped_count,
+                sheets_popped,
+                sound_enabled,
+                sheet_origin,
+            },
+        ) if prev_origin == sheet_origin => {
+            if prev_popped != popped_count
+                || prev_sheets != sheets_popped
+                || prev_sound != sound_enabled
+            {
+                display.draw_region(header_rect(), |target| {
+                    draw_header(*popped_count, *sheets_popped, *sound_enabled, target);
+                });
+            }
+            for (i, (prev, curr)) in prev_bubbles.iter().zip(bubbles.iter()).enumerate() {
+                if prev != curr {
+                    display.draw_region(bubble_cell_rect(*sheet_origin, i), |target| {
+                        draw_bubble(*sheet_origin, i, *curr, target);
                     });
                 }
-                for (i, (prev, curr)) in prev_bubbles.iter().zip(bubbles.iter()).enumerate() {
-                    if prev != curr {
-                        display.draw_region(bubble_cell_rect(i), |target| {
-                            draw_bubble(i, *curr, target);
-                        });
-                    }
-                }
-            }
-            _ => {
-                display.draw_full_screen(|target| draw(&next_frame, target));
             }
         }
-
-        last_drawn = Some(next_frame);
+        _ => {
+            display.draw_full_screen(|target| draw(next_frame, target));
+        }
     }
 }
 
