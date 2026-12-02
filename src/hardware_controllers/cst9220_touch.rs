@@ -36,7 +36,7 @@ where
         let points = raw
             .into_iter()
             .flatten()
-            .filter(|pt| pt.x < DISPLAY_W && pt.y < DISPLAY_H && pt.track_id < 8)
+            .filter(|pt| pt.x < DISPLAY_W && pt.y < DISPLAY_H)
             .map(|pt| TouchPoint {
                 track_id: pt.track_id,
                 x: pt.x,

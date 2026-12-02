@@ -241,6 +241,32 @@ async fn render_changed_bubbles(
         .await;
 }
 
+#[derive(Default)]
+struct ActiveTouches {
+    ids: heapless::Vec<u8, 5>,
+}
+
+impl ActiveTouches {
+    fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+
+    fn contains(&self, id: u8) -> bool {
+        self.ids.contains(&id)
+    }
+
+    fn replace(&mut self, ids: impl IntoIterator<Item = u8>) {
+        self.ids.clear();
+        for id in ids {
+            let _ = self.ids.push(id);
+        }
+    }
+
+    fn clear(&mut self) {
+        self.ids.clear();
+    }
+}
+
 #[embassy_executor::task]
 pub async fn touch_manager(
     i2c_bus: &'static SharedI2cBus,
@@ -255,10 +281,10 @@ pub async fn touch_manager(
         info!("CST9220 touch initialized");
     }
 
-    let mut active_mask: u8 = 0;
+    let mut active = ActiveTouches::default();
 
     loop {
-        if active_mask == 0 {
+        if active.is_empty() {
             int_pin.wait_for_falling_edge().await;
         } else if matches!(
             select(
@@ -268,31 +294,26 @@ pub async fn touch_manager(
             .await,
             Either::Second(())
         ) {
-            active_mask = 0;
+            active.clear();
             continue;
         }
 
         match touch.read_touches().await {
             Ok(points) if !points.is_empty() => {
-                let mut next_mask: u8 = 0;
                 for pt in &points {
-                    let Some(bit) = 1u8.checked_shl(pt.track_id as u32) else {
-                        continue;
-                    };
-                    if active_mask & bit == 0 {
+                    if !active.contains(pt.track_id) {
                         tx.send(Event::Touch(TouchEvent::Point { x: pt.x, y: pt.y }))
                             .await;
                     }
-                    next_mask |= bit;
                 }
-                active_mask = next_mask;
+                active.replace(points.iter().map(|pt| pt.track_id));
             }
             Ok(_) => {
-                active_mask = 0;
+                active.clear();
             }
             Err(e) => {
                 warn!("CST9220 I2C read error: {}", e);
-                active_mask = 0;
+                active.clear();
             }
         }
     }
