@@ -10,7 +10,6 @@ use esp_hal::peripherals::{
 };
 
 // Hardware addresses and bus speeds
-pub const ES8311_ADDR: u8 = 0x18;
 pub const QMI8658_ADDR: u8 = 0x6B;
 pub const DISPLAY_W: u16 = 480;
 pub const DISPLAY_H: u16 = 480;

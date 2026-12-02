@@ -103,8 +103,11 @@ async fn main(spawner: Spawner) -> ! {
     let initial_audio = settings_store.current();
 
     Axp2101Controller::reset_display_power(&mut i2c).await;
-    Es8311AudioController::init_codec(&mut i2c, initial_audio.volume);
     let i2c_bus = I2C_BUS.init(Mutex::new(i2c.into_async()));
+    {
+        let mut i2c = i2c_bus.lock().await;
+        Es8311AudioController::init_codec(&mut i2c, initial_audio.volume).await;
+    }
 
     // 2. Configure QSPI on SPI2 with DMA for the CO5300 AMOLED
     let spi_rx_buf = dma_rx_buffer!(64).unwrap();

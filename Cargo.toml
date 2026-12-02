@@ -39,6 +39,7 @@ cst92xx          = { version = "0.2", features = ["defmt"] }
 
 critical-section = "1.2.0"
 embedded-storage = "0.3"
+es8311-async     = "=0.1.0"
 esp-storage      = { version = "0.10", features = ["esp32c6", "embedded-storage", "defmt"] }
 static_cell      = "2.1.1"
 

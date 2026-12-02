@@ -1,8 +1,9 @@
-use crate::config_consts::ES8311_ADDR;
+use crate::config_consts::AUDIO_SAMPLE_RATE_HZ;
 use defmt::{info, warn};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Timer};
+use es8311_async::{Config, DEFAULT_ADDRESS, Es8311};
 use esp_hal::dma::DmaTxBuf;
 use esp_hal::i2c::master::I2c;
 use esp_hal::i2s::master::I2sTx;
@@ -25,11 +26,11 @@ impl VolumeLevel {
         }
     }
 
-    pub const fn dac_register(self) -> u8 {
+    pub const fn db(self) -> i8 {
         match self {
-            Self::Low => 0x93,
-            Self::Medium => 0xA7,
-            Self::High => 0xBF,
+            Self::Low => -22,
+            Self::Medium => -12,
+            Self::High => 0,
         }
     }
 
@@ -79,53 +80,54 @@ impl<'a> Es8311AudioController<'a> {
     }
 
     /// Configure the ES8311 mono DAC over I2C for 16 kHz, 16-bit Philips I2S
-    /// slave playback.
-    pub fn init_codec(i2c: &mut I2c<'_, esp_hal::Blocking>, initial_volume: VolumeLevel) {
-        // Register sequence for ES8311 16kHz 16-bit I2S slave DAC output (MCLK = 256 * Fs = 4.096MHz).
-        let init_seq: &[(u8, u8)] = &[
-            (0x00, 0x1F), // Soft reset
-            (0x00, 0x80), // Power on, slave I2S mode
-            (0x01, 0x3F), // Enable all clocks, MCLK from pin
-            (0x02, 0x00), // MCLK pre-divider = 1, mult = 1
-            (0x03, 0x10), // Single-speed mode, fs_mode = 0
-            (0x04, 0x10), // LRCK divider
-            (0x05, 0x00), // ADC/DAC clock div
-            (0x06, 0x03), // BCLK divider
-            (0x07, 0x00), // Tri-state off
-            (0x08, 0xFF), // LRCK divider low
-            (0x09, 0x0C), // SDP IN: 16-bit Philips I2S
-            (0x0D, 0x01), // Power up analog / VMID
-            (0x0E, 0x02), // Enable analog PGA / DAC ref
-            (0x12, 0x00), // Enable DAC
-            (0x13, 0x10), // Route DAC to output driver
-            (0x31, 0x60), // Mute DAC while idle (DAC_DSMMUTE | DAC_DEMMUTE)
-            (0x32, initial_volume.dac_register()), // DAC volume
-        ];
-
-        for &(reg, val) in init_seq {
-            if let Err(e) = i2c.write(ES8311_ADDR, &[reg, val]) {
-                warn!("ES8311 I2C init write reg {:#04x} failed: {}", reg, e);
-                return;
-            }
+    /// slave playback via `es8311-async`, muted until audio is played.
+    pub async fn init_codec(i2c: &mut I2c<'_, esp_hal::Async>, initial_volume: VolumeLevel) {
+        let mut codec = Es8311::new(i2c, DEFAULT_ADDRESS);
+        let cfg = Config {
+            sample_rate: AUDIO_SAMPLE_RATE_HZ,
+            mclk_hz: 256 * AUDIO_SAMPLE_RATE_HZ,
+        };
+        if let Err(e) = codec.init(cfg).await {
+            warn!(
+                "ES8311 init failed: {:?}",
+                defmt::Debug2Format(&e)
+            );
+            return;
+        }
+        if let Err(e) = codec.set_dac_mute(true).await {
+            warn!(
+                "ES8311 initial mute failed: {:?}",
+                defmt::Debug2Format(&e)
+            );
+        }
+        if let Err(e) = codec.set_dac_volume_db(initial_volume.db()).await {
+            warn!(
+                "ES8311 initial volume failed: {:?}",
+                defmt::Debug2Format(&e)
+            );
         }
         info!("ES8311 audio codec initialized");
     }
 
-    /// Mute or unmute the ES8311 DAC over async I2C (`0x60` = muted, `0x00` = unmuted).
+    /// Mute or unmute the ES8311 DAC over async I2C.
     pub async fn set_muted(i2c: &mut I2c<'_, esp_hal::Async>, muted: bool) {
-        let val = if muted { 0x60 } else { 0x00 };
-        if let Err(e) = i2c.write_async(ES8311_ADDR, &[0x31, val]).await {
-            warn!("ES8311 I2C mute write failed: {}", e);
+        let mut codec = Es8311::new(i2c, DEFAULT_ADDRESS);
+        if let Err(e) = codec.set_dac_mute(muted).await {
+            warn!(
+                "ES8311 I2C mute write failed: {:?}",
+                defmt::Debug2Format(&e)
+            );
         }
     }
 
-    /// Update the ES8311 DAC volume register over async I2C.
+    /// Update the ES8311 DAC volume over async I2C.
     pub async fn set_volume(i2c: &mut I2c<'_, esp_hal::Async>, volume: VolumeLevel) {
-        if let Err(e) = i2c
-            .write_async(ES8311_ADDR, &[0x32, volume.dac_register()])
-            .await
-        {
-            warn!("ES8311 I2C volume write failed: {}", e);
+        let mut codec = Es8311::new(i2c, DEFAULT_ADDRESS);
+        if let Err(e) = codec.set_dac_volume_db(volume.db()).await {
+            warn!(
+                "ES8311 I2C volume write failed: {:?}",
+                defmt::Debug2Format(&e)
+            );
         }
     }
 
