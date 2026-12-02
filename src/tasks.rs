@@ -52,16 +52,11 @@ impl FramePacer {
     }
 
     fn mark_finished(&mut self, frame_start: embassy_time::Instant) {
-        let finish = embassy_time::Instant::now();
-        // MissedTickBehavior::Delay semantics: cap at 30 FPS normally, and if
-        // rendering overran the 33 ms budget, delay the next frame relative to
-        // finish instead of bursting back-to-back.
-        let normal_next = frame_start + DISPLAY_MIN_FRAME_INTERVAL;
-        self.next_allowed = if finish >= normal_next {
-            finish + DISPLAY_MIN_FRAME_INTERVAL
-        } else {
-            normal_next
-        };
+        // MissedTickBehavior::Delay semantics: next frame is allowed one frame
+        // interval after this frame started (caps at 30 FPS without bursting,
+        // and without adding an extra 33 ms idle penalty when a full-screen
+        // render already took > 33 ms).
+        self.next_allowed = frame_start + DISPLAY_MIN_FRAME_INTERVAL;
     }
 }
 

@@ -78,7 +78,7 @@ fn draw_bubble_inflating<D>(
         shadow: step >= 1,
         core_diameter: (step >= 1).then_some(diameter * 2 / 3),
         spec_diameter: (step >= 2).then_some((13 * scale / 100).clamp(5, 13)),
-        bounce: step >= 4,
+        bounce: step >= 5,
         creases: false,
     };
     draw_dome_layers(center, style, diameter, tilt_x, tilt_y, layers, display);
