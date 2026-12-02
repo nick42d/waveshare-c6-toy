@@ -11,6 +11,7 @@ use crate::hardware_controllers::{
 };
 use crate::state::effect::{ButtonEvent, Event, ImuEvent, TouchEvent};
 use crate::MESSAGE_CHANNEL_SIZE;
+use cst92xx::registers::MAX_FINGER_NUM;
 use defmt::{info, warn};
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
 use embassy_futures::select::{Either, select};
@@ -242,28 +243,28 @@ async fn render_changed_bubbles(
 }
 
 #[derive(Default)]
-struct ActiveTouches {
-    ids: heapless::Vec<u8, 5>,
-}
+struct ActiveTouches([bool; MAX_FINGER_NUM]);
 
 impl ActiveTouches {
     fn is_empty(&self) -> bool {
-        self.ids.is_empty()
+        !self.0.iter().any(|&down| down)
     }
 
     fn contains(&self, id: u8) -> bool {
-        self.ids.contains(&id)
+        self.0.get(id as usize).copied().unwrap_or(false)
     }
 
     fn replace(&mut self, ids: impl IntoIterator<Item = u8>) {
-        self.ids.clear();
+        self.0.fill(false);
         for id in ids {
-            let _ = self.ids.push(id);
+            if let Some(slot) = self.0.get_mut(id as usize) {
+                *slot = true;
+            }
         }
     }
 
     fn clear(&mut self) {
-        self.ids.clear();
+        self.0.fill(false);
     }
 }
 
@@ -299,14 +300,14 @@ pub async fn touch_manager(
         }
 
         match touch.read_touches().await {
-            Ok(points) if !points.is_empty() => {
-                for pt in &points {
+            Ok(points) if points.iter().any(Option::is_some) => {
+                for pt in points.iter().flatten() {
                     if !active.contains(pt.track_id) {
                         tx.send(Event::Touch(TouchEvent::Point { x: pt.x, y: pt.y }))
                             .await;
                     }
                 }
-                active.replace(points.iter().map(|pt| pt.track_id));
+                active.replace(points.iter().flatten().map(|pt| pt.track_id));
             }
             Ok(_) => {
                 active.clear();

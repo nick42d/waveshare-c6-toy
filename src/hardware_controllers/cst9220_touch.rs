@@ -1,5 +1,5 @@
 use crate::config_consts::{DISPLAY_H, DISPLAY_W};
-use cst92xx::{CST92xx, Error as CstError};
+use cst92xx::{CST92xx, Error as CstError, registers::MAX_FINGER_NUM};
 use embassy_time::Delay;
 use esp_hal::gpio::Output;
 
@@ -28,21 +28,18 @@ where
         self.driver.init().await
     }
 
-    /// Read up to 5 active touch points from the CST9220 via `cst92xx`.
+    /// Read active touch points from the CST9220 via `cst92xx`.
     pub async fn read_touches(
         &mut self,
-    ) -> Result<heapless::Vec<TouchPoint, 5>, CstError<I2C::Error>> {
+    ) -> Result<[Option<TouchPoint>; MAX_FINGER_NUM], CstError<I2C::Error>> {
         let raw = self.driver.touches().await?;
-        let points = raw
-            .into_iter()
-            .flatten()
-            .filter(|pt| pt.x < DISPLAY_W && pt.y < DISPLAY_H)
-            .map(|pt| TouchPoint {
-                track_id: pt.track_id,
-                x: pt.x,
-                y: pt.y,
-            })
-            .collect();
-        Ok(points)
+        Ok(raw.map(|opt| {
+            opt.filter(|pt| pt.x < DISPLAY_W && pt.y < DISPLAY_H)
+                .map(|pt| TouchPoint {
+                    track_id: pt.track_id,
+                    x: pt.x,
+                    y: pt.y,
+                })
+        }))
     }
 }
