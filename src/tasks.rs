@@ -3,7 +3,7 @@ use crate::grid::{Bubble, BubbleVisual, bubble_bounds_rect, playfield_rect};
 use crate::config_consts::{
     BATTERY_POLL_INTERVAL, BUTTON_DEBOUNCE_DUR, DISPLAY_MIN_FRAME_INTERVAL, DISPLAY_W,
     SHAKE_COOLDOWN_DUR, SHAKE_POLL_INTERVAL, TILT_HYSTERESIS_LSB, TILT_MAX_STEPS, TILT_STEP_LSB,
-    TILT_UPDATE_INTERVAL, TOUCH_RELEASE_TIMEOUT,
+    TILT_UPDATE_INTERVAL, TOUCH_RELEASE_TIMEOUT, TOUCH_RETAP_JUMP_PX,
 };
 use crate::hardware_controllers::{
     AudioRequest, Axp2101Controller, BatteryInfo, Co5300DisplayController, Cst9220TouchController,
@@ -204,28 +204,33 @@ async fn render_changed_bubbles(
 }
 
 #[derive(Default)]
-struct ActiveTouches([bool; MAX_FINGER_NUM]);
+struct ActiveTouches([Option<(u16, u16)>; MAX_FINGER_NUM]);
 
 impl ActiveTouches {
     fn is_empty(&self) -> bool {
-        !self.0.iter().any(|&down| down)
+        !self.0.iter().any(Option::is_some)
     }
 
-    fn contains(&self, id: u8) -> bool {
-        self.0.get(id as usize).copied().unwrap_or(false)
+    fn is_new_tap(&self, id: u8, x: u16, y: u16) -> bool {
+        let Some((px, py)) = self.0.get(id as usize).copied().flatten() else {
+            return true;
+        };
+        let dx = i32::from(x) - i32::from(px);
+        let dy = i32::from(y) - i32::from(py);
+        dx * dx + dy * dy >= TOUCH_RETAP_JUMP_PX * TOUCH_RETAP_JUMP_PX
     }
 
-    fn replace(&mut self, ids: impl IntoIterator<Item = u8>) {
-        self.0.fill(false);
-        for id in ids {
+    fn replace(&mut self, points: impl IntoIterator<Item = (u8, u16, u16)>) {
+        self.0.fill(None);
+        for (id, x, y) in points {
             if let Some(slot) = self.0.get_mut(id as usize) {
-                *slot = true;
+                *slot = Some((x, y));
             }
         }
     }
 
     fn clear(&mut self) {
-        self.0.fill(false);
+        self.0.fill(None);
     }
 }
 
@@ -263,12 +268,12 @@ pub async fn touch_manager(
         match touch.read_touches().await {
             Ok(points) if points.iter().any(Option::is_some) => {
                 for pt in points.iter().flatten() {
-                    if !active.contains(pt.track_id) {
+                    if active.is_new_tap(pt.track_id, pt.x, pt.y) {
                         tx.send(Event::Touch(TouchEvent::Point { x: pt.x, y: pt.y }))
                             .await;
                     }
                 }
-                active.replace(points.iter().flatten().map(|pt| pt.track_id));
+                active.replace(points.iter().flatten().map(|pt| (pt.track_id, pt.x, pt.y)));
             }
             Ok(_) => {
                 active.clear();

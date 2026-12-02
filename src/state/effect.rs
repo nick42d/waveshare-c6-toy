@@ -172,12 +172,9 @@ fn resolve_touch_point(x: u16, y: u16, state: &mut State) -> ResolveEffects {
     if state.screen_shown != ScreenShown::Playing {
         return ResolveEffects::none();
     }
-    let Some(index) = hit_test_bubble(state.crop, x, y) else {
+    let Some(index) = hit_test_bubble(state.crop, &state.bubbles, x, y) else {
         return ResolveEffects::none();
     };
-    if state.bubbles[index].visual != BubbleVisual::Unpopped {
-        return ResolveEffects::none();
-    }
     let Some(slot) = state.active_pops.iter_mut().find(|s| s.is_none()) else {
         return ResolveEffects::none();
     };

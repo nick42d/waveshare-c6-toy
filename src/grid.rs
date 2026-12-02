@@ -175,7 +175,12 @@ pub const fn is_bubble_playable(crop: CropOffset, index: usize) -> bool {
         && c.y <= DISPLAY_H as i32 - BUBBLE_PLAYABLE_MARGIN
 }
 
-pub fn hit_test_bubble(crop: CropOffset, x: u16, y: u16) -> Option<usize> {
+pub fn hit_test_bubble(
+    crop: CropOffset,
+    bubbles: &[Bubble; MAX_BUBBLES],
+    x: u16,
+    y: u16,
+) -> Option<usize> {
     let x = x as i32;
     let y = y as i32;
     if y < HEADER_H as i32 {
@@ -184,9 +189,9 @@ pub fn hit_test_bubble(crop: CropOffset, x: u16, y: u16) -> Option<usize> {
     let hit_radius = (FULL_BUBBLE_DIAMETER as i32 / 2) + BUBBLE_HIT_SLACK;
     let max_dist_sq = hit_radius * hit_radius;
     (0..MAX_BUBBLES)
-        .filter(|&i| is_bubble_playable(crop, i))
+        .filter(|&i| is_bubble_playable(crop, i) && bubbles[i].visual == BubbleVisual::Unpopped)
         .filter_map(|i| {
-            let c = bubble_center(crop, i);
+            let c = bubble_center(crop, i) + bubbles[i].style.jitter();
             let dx = x - c.x;
             let dy = y - c.y;
             let dist_sq = dx * dx + dy * dy;
