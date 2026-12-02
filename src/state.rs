@@ -103,8 +103,12 @@ impl State {
         mut next_style: impl FnMut() -> BubbleStyle,
     ) -> Self {
         Self {
-            bubbles: box_array((0..MAX_BUBBLES).map(|_| Bubble {
-                visual: BubbleVisual::Unpopped,
+            bubbles: box_array((0..MAX_BUBBLES).map(|i| Bubble {
+                visual: if is_bubble_playable(crop, i) {
+                    BubbleVisual::Unpopped
+                } else {
+                    BubbleVisual::Popped
+                },
                 style: next_style(),
             })),
             active_pops: [None; MAX_ACTIVE_POPS],
@@ -150,8 +154,15 @@ impl State {
         mut next_style: impl FnMut() -> BubbleStyle,
     ) {
         self.crop = crop;
-        for b in self.bubbles.iter_mut() {
+        for (i, b) in self.bubbles.iter_mut().enumerate() {
             b.style = next_style();
+            if self.reset_wave_row == Some(1) {
+                b.visual = if i < FULL_GRID_COLS && is_bubble_playable(crop, i) {
+                    BubbleVisual::Inflating(0)
+                } else {
+                    BubbleVisual::Popped
+                };
+            }
         }
     }
 
@@ -168,8 +179,10 @@ impl State {
         if let Some(row) = self.reset_wave_row {
             let start = row as usize * FULL_GRID_COLS;
             let end = (start + FULL_GRID_COLS).min(MAX_BUBBLES);
-            for b in &mut self.bubbles[start..end] {
-                b.visual = BubbleVisual::Inflating(0);
+            for (offset, b) in self.bubbles[start..end].iter_mut().enumerate() {
+                if is_bubble_playable(self.crop, start + offset) {
+                    b.visual = BubbleVisual::Inflating(0);
+                }
             }
             self.reset_wave_row = (row + 1 < FULL_GRID_ROWS as u8).then_some(row + 1);
         }
