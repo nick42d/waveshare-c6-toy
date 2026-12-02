@@ -41,7 +41,6 @@ pub const BATTERY_LOW_THRESHOLD_PCT: u8 = 20;
 pub const DISPLAY_BRIGHTNESS_ON: u8 = 0xFF;
 pub const DISPLAY_MIN_FRAME_INTERVAL: Duration = Duration::from_millis(33);
 pub const TOUCH_RELEASE_TIMEOUT: Duration = Duration::from_millis(25);
-pub const TOUCH_RETAP_JUMP_PX: i32 = 30;
 pub const BATTERY_POLL_INTERVAL: Duration = Duration::from_secs(1);
 pub const BUTTON_DEBOUNCE_DUR: Duration = Duration::from_millis(50);
 pub const SHAKE_POLL_INTERVAL: Duration = Duration::from_millis(25);
