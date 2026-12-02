@@ -11,9 +11,11 @@ pub use es8311_audio::{
     AUDIO_BUF_BYTES, AudioController, AudioRequest, Es8311AudioController, SoundEffect, VolumeLevel,
 };
 pub use qmi8658_imu::Qmi8658ImuController;
+pub use settings_store::{AudioSettings, AudioSettingsStore};
 
 pub mod axp2101;
 pub mod co5300_display;
 pub mod cst9220_touch;
 pub mod es8311_audio;
 pub mod qmi8658_imu;
+pub mod settings_store;

@@ -5,7 +5,7 @@ use crate::{
         MAX_ACTIVE_POPS, MAX_BUBBLES, MAX_COMBO,
     },
     grid::{BubbleVisual, CropOffset, is_bubble_playable},
-    hardware_controllers::{BatteryInfo, VolumeLevel},
+    hardware_controllers::{AudioSettings, BatteryInfo, VolumeLevel},
 };
 use embassy_time::Instant;
 
@@ -92,7 +92,7 @@ pub struct State {
 }
 
 impl State {
-    pub fn new(rng_seed: u32) -> Self {
+    pub fn new(rng_seed: u32, audio: AudioSettings) -> Self {
         let mut rng_state = if rng_seed == 0 { 0x1234_5678 } else { rng_seed };
         let crop = Self::random_crop_from(&mut rng_state);
         Self {
@@ -100,8 +100,8 @@ impl State {
             active_pops: [None; MAX_ACTIVE_POPS],
             sheets_popped: 0,
             total_popped: 0,
-            sound_enabled: true,
-            volume: VolumeLevel::High,
+            sound_enabled: audio.sound_enabled,
+            volume: audio.volume,
             battery: None,
             tilt_x: 0,
             tilt_y: 0,
@@ -162,6 +162,13 @@ impl State {
                 .bubbles
                 .iter()
                 .any(|b| matches!(b, BubbleVisual::Inflating(_)))
+    }
+
+    pub fn audio_settings(&self) -> AudioSettings {
+        AudioSettings {
+            sound_enabled: self.sound_enabled,
+            volume: self.volume,
+        }
     }
 
     pub fn to_display_state(&self) -> DisplayState {

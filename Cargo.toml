@@ -38,6 +38,8 @@ axp2101-dd           = { version = "0.3", features = ["defmt"] }
 cst92xx          = { version = "0.2", features = ["defmt"] }
 
 critical-section = "1.2.0"
+embedded-storage = "0.3"
+esp-storage      = { version = "0.10", features = ["esp32c6", "embedded-storage", "defmt"] }
 static_cell      = "2.1.1"
 
 

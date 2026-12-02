@@ -308,10 +308,11 @@ pub async fn audio_manager(
     i2s_tx: I2sTx<'static, esp_hal::Blocking>,
     tx_buf: DmaTxBuf,
     i2c_bus: &'static SharedI2cBus,
+    initial_volume: VolumeLevel,
     audio_signal: &'static Signal<CriticalSectionRawMutex, AudioRequest>,
 ) {
     let mut audio = Es8311AudioController::new(i2s_tx, tx_buf);
-    let mut last_volume = VolumeLevel::High;
+    let mut last_volume = initial_volume;
     info!("Audio manager started");
     loop {
         let req = audio_signal.wait().await;

@@ -12,8 +12,8 @@ use crate::config_consts::{
     AUDIO_SAMPLE_RATE_HZ, DISPLAY_SPI_FREQ_MHZ, I2C_FREQ_KHZ, assign_peripherals,
 };
 use crate::hardware_controllers::{
-    AUDIO_BUF_BYTES, AudioController, AudioRequest, Axp2101Controller, Es8311AudioController,
-    SPI_DMA_TX_BYTES, SharedI2cBus, StripFramebuffer,
+    AUDIO_BUF_BYTES, AudioController, AudioRequest, AudioSettingsStore, Axp2101Controller,
+    Es8311AudioController, SPI_DMA_TX_BYTES, SharedI2cBus, StripFramebuffer,
 };
 use crate::round_robin_select::{PollFirst2, unbiased_select_slice};
 use crate::state::State;
@@ -98,8 +98,11 @@ async fn main(spawner: Spawner) -> ! {
     .with_sda(peripherals.i2c_sda_pin)
     .with_scl(peripherals.i2c_scl_pin);
 
+    let mut settings_store = AudioSettingsStore::init(peripherals.flash);
+    let initial_audio = settings_store.current();
+
     Axp2101Controller::reset_display_power(&mut i2c).await;
-    Es8311AudioController::init_codec(&mut i2c);
+    Es8311AudioController::init_codec(&mut i2c, initial_audio.volume);
     let i2c_bus = I2C_BUS.init(Mutex::new(i2c.into_async()));
 
     // 2. Configure QSPI on SPI2 with DMA for the CO5300 AMOLED
@@ -159,7 +162,16 @@ async fn main(spawner: Spawner) -> ! {
     let fb = STRIP_FB.init(StripFramebuffer::new());
     spawner.spawn(display_manager(spi, fb, &DISPLAY_SIGNAL).unwrap());
     spawner.spawn(touch_manager(i2c_bus, tp_rst, tp_int, MESSAGE_CHANNEL.sender()).unwrap());
-    spawner.spawn(audio_manager(i2s_tx, audio_tx_buf, i2c_bus, &AUDIO_SIGNAL).unwrap());
+    spawner.spawn(
+        audio_manager(
+            i2s_tx,
+            audio_tx_buf,
+            i2c_bus,
+            initial_audio.volume,
+            &AUDIO_SIGNAL,
+        )
+        .unwrap(),
+    );
     spawner.spawn(button_manager(key_btn, ButtonEvent::SoundToggle, MESSAGE_CHANNEL.sender()).unwrap());
     spawner.spawn(button_manager(boot_btn, ButtonEvent::VolumeCycle, MESSAGE_CHANNEL.sender()).unwrap());
     spawner.spawn(imu_manager(i2c_bus, MESSAGE_CHANNEL.sender()).unwrap());
@@ -170,7 +182,7 @@ async fn main(spawner: Spawner) -> ! {
     let _rng_periph = peripherals.rng;
     let rng = Rng::new();
 
-    let mut state = State::new(rng.random());
+    let mut state = State::new(rng.random(), initial_audio);
     if let Some(frame) = state.take_changed_display_state() {
         DISPLAY_SIGNAL.signal(frame);
     }
@@ -205,6 +217,7 @@ async fn main(spawner: Spawner) -> ! {
         };
 
         let (pop_anim_effect, sound_effect) = event.resolve(&mut state);
+        settings_store.save(state.audio_settings());
 
         if let Some(effect) = pop_anim_effect {
             let Ok(()) = futures_executor.push(effect.resolve(())) else {

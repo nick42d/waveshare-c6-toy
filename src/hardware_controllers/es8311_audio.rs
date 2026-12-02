@@ -80,9 +80,9 @@ impl<'a> Es8311AudioController<'a> {
 
     /// Configure the ES8311 mono DAC over I2C for 16 kHz, 16-bit Philips I2S
     /// slave playback.
-    pub fn init_codec(i2c: &mut I2c<'_, esp_hal::Blocking>) {
+    pub fn init_codec(i2c: &mut I2c<'_, esp_hal::Blocking>, initial_volume: VolumeLevel) {
         // Register sequence for ES8311 16kHz 16-bit I2S slave DAC output (MCLK = 256 * Fs = 4.096MHz).
-        const INIT_SEQ: &[(u8, u8)] = &[
+        let init_seq: &[(u8, u8)] = &[
             (0x00, 0x1F), // Soft reset
             (0x00, 0x80), // Power on, slave I2S mode
             (0x01, 0x3F), // Enable all clocks, MCLK from pin
@@ -99,10 +99,10 @@ impl<'a> Es8311AudioController<'a> {
             (0x12, 0x00), // Enable DAC
             (0x13, 0x10), // Route DAC to output driver
             (0x31, 0x00), // Unmute DAC
-            (0x32, 0xBF), // DAC volume
+            (0x32, initial_volume.dac_register()), // DAC volume
         ];
 
-        for &(reg, val) in INIT_SEQ {
+        for &(reg, val) in init_seq {
             if let Err(e) = i2c.write(ES8311_ADDR, &[reg, val]) {
                 warn!("ES8311 I2C init write reg {:#04x} failed: {}", reg, e);
                 return;
