@@ -252,26 +252,31 @@ pub async fn touch_manager(
 
     loop {
         int_pin.wait_for_falling_edge().await;
-        let mut was_touching = false;
+        let mut active_ids: heapless::Vec<u8, 5> = heapless::Vec::new();
 
         loop {
             match touch.read_touches().await {
                 Ok(points) if !points.is_empty() => {
-                    was_touching = true;
-                    for pt in points {
-                        tx.send(Event::Touch(TouchEvent::Point { x: pt.x, y: pt.y }))
-                            .await;
+                    for pt in &points {
+                        if !active_ids.contains(&pt.track_id) {
+                            tx.send(Event::Touch(TouchEvent::Point { x: pt.x, y: pt.y }))
+                                .await;
+                        }
+                    }
+                    active_ids.clear();
+                    for pt in &points {
+                        let _ = active_ids.push(pt.track_id);
                     }
                 }
                 Ok(_) => {
-                    if was_touching {
+                    if !active_ids.is_empty() {
                         tx.send(Event::Touch(TouchEvent::Released)).await;
                     }
                     break;
                 }
                 Err(e) => {
                     warn!("CST9220 I2C read error: {}", e);
-                    if was_touching {
+                    if !active_ids.is_empty() {
                         tx.send(Event::Touch(TouchEvent::Released)).await;
                     }
                     break;

@@ -5,6 +5,7 @@ use esp_hal::gpio::Output;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, defmt::Format)]
 pub struct TouchPoint {
+    pub track_id: u8,
     pub x: u16,
     pub y: u16,
 }
@@ -36,7 +37,11 @@ where
             .into_iter()
             .flatten()
             .filter(|pt| pt.x < DISPLAY_W && pt.y < DISPLAY_H)
-            .map(|pt| TouchPoint { x: pt.x, y: pt.y })
+            .map(|pt| TouchPoint {
+                track_id: pt.track_id,
+                x: pt.x,
+                y: pt.y,
+            })
             .collect();
         Ok(points)
     }
