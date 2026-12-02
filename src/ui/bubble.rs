@@ -11,6 +11,25 @@ use embedded_graphics::{
     primitives::{Circle, Ellipse, Line, PrimitiveStyle, PrimitiveStyleBuilder},
 };
 
+const RIM_INSET_PX: i32 = 3;
+const UNPOPPED_CORE_INSET: u32 = 20;
+const SPEC_DIAMETER: u32 = 13;
+const SPEC_MIN_DIAMETER: u32 = 5;
+const BOUNCE_DIAMETER: u32 = 6;
+const SHADOW_BASE_OFFSET: Point = Point::new(2, 3);
+const CORE_BASE_OFFSET: Point = Point::new(-2, -2);
+const SPEC_BASE_OFFSET: Point = Point::new(-3, -3);
+const BOUNCE_BASE_OFFSET: Point = Point::new(6, 6);
+const POP_FLASH_EXTRA: u32 = 4;
+const POP_SPARK_INNER: i32 = 13;
+const POP_SPARK_OUTER: i32 = 33;
+const POP_SPARK_DOT_DIST: i32 = 31;
+const INFLATE_MIN_DIAMETER: u32 = 20;
+const INFLATE_SHADOW_STEP: u8 = 1;
+const INFLATE_CORE_STEP: u8 = 1;
+const INFLATE_SPEC_STEP: u8 = 2;
+const INFLATE_BOUNCE_STEP: u8 = 5;
+
 const RADIAL_DIRS: [(i32, i32); 8] = [
     (1, 0),
     (-1, 0),
@@ -57,6 +76,18 @@ struct DomeLayers {
     creases: bool,
 }
 
+fn inflate_layers(step: u8, scale: u32, diameter: u32) -> DomeLayers {
+    DomeLayers {
+        rim_width: if step == 0 { 1 } else { 2 },
+        shadow: step >= INFLATE_SHADOW_STEP,
+        core_diameter: (step >= INFLATE_CORE_STEP).then_some(diameter * 2 / 3),
+        spec_diameter: (step >= INFLATE_SPEC_STEP)
+            .then_some((SPEC_DIAMETER * scale / 100).clamp(SPEC_MIN_DIAMETER, SPEC_DIAMETER)),
+        bounce: step >= INFLATE_BOUNCE_STEP,
+        creases: false,
+    }
+}
+
 fn draw_bubble_inflating<D>(
     center: Point,
     style: crate::grid::BubbleStyle,
@@ -72,15 +103,8 @@ fn draw_bubble_inflating<D>(
         .get(step as usize)
         .copied()
         .unwrap_or(100);
-    let diameter = (FULL_BUBBLE_DIAMETER * scale / 100).max(20);
-    let layers = DomeLayers {
-        rim_width: if step == 0 { 1 } else { 2 },
-        shadow: step >= 1,
-        core_diameter: (step >= 1).then_some(diameter * 2 / 3),
-        spec_diameter: (step >= 2).then_some((13 * scale / 100).clamp(5, 13)),
-        bounce: step >= 5,
-        creases: false,
-    };
+    let diameter = (FULL_BUBBLE_DIAMETER * scale / 100).max(INFLATE_MIN_DIAMETER);
+    let layers = inflate_layers(step, scale, diameter);
     draw_dome_layers(center, style, diameter, tilt_x, tilt_y, layers, display);
 }
 
@@ -115,8 +139,8 @@ fn draw_bubble_unpopped<D>(
     let layers = DomeLayers {
         rim_width: 2,
         shadow: true,
-        core_diameter: Some(FULL_BUBBLE_DIAMETER - 20),
-        spec_diameter: Some(13),
+        core_diameter: Some(FULL_BUBBLE_DIAMETER - UNPOPPED_CORE_INSET),
+        spec_diameter: Some(SPEC_DIAMETER),
         bounce: true,
         creases: true,
     };
@@ -147,11 +171,11 @@ fn draw_dome_layers<D>(
     let ty = tilt_y as i32;
     let c = center + style.jitter();
     let dome_size = style.dome_size(diameter);
-    let inner_rx = dome_size.width as i32 / 2 - 3;
-    let inner_ry = dome_size.height as i32 / 2 - 3;
+    let inner_rx = dome_size.width as i32 / 2 - RIM_INSET_PX;
+    let inner_ry = dome_size.height as i32 / 2 - RIM_INSET_PX;
 
     if layers.shadow {
-        Ellipse::with_center(c + Point::new(2 - tx, 3 - ty), dome_size)
+        Ellipse::with_center(c + SHADOW_BASE_OFFSET - Point::new(tx, ty), dome_size)
             .into_styled(PrimitiveStyle::with_fill(BUBBLE_SHADOW_COLOUR))
             .draw(display)
             .unwrap();
@@ -170,7 +194,7 @@ fn draw_dome_layers<D>(
     if let Some(core_diameter) = layers.core_diameter {
         let core_radius = core_diameter as i32 / 2;
         let core_offset = clamp_offset_to_ellipse(
-            Point::new(-2 + tx, -2 + ty),
+            CORE_BASE_OFFSET + Point::new(tx, ty),
             inner_rx - core_radius,
             inner_ry - core_radius,
         );
@@ -187,7 +211,7 @@ fn draw_dome_layers<D>(
     if let Some(spec_diameter) = layers.spec_diameter {
         let spec_radius = spec_diameter as i32 / 2 + 1;
         let spec_offset = clamp_offset_to_ellipse(
-            Point::new(-3 + tx * 2, -3 + ty * 2),
+            SPEC_BASE_OFFSET + Point::new(tx * 2, ty * 2),
             inner_rx - spec_radius,
             inner_ry - spec_radius,
         );
@@ -198,12 +222,13 @@ fn draw_dome_layers<D>(
     }
 
     if layers.bounce {
+        let bounce_radius = BOUNCE_DIAMETER as i32 / 2;
         let bounce_offset = clamp_offset_to_ellipse(
-            Point::new(6 - tx * 2, 6 - ty * 2),
-            inner_rx - 3,
-            inner_ry - 3,
+            BOUNCE_BASE_OFFSET - Point::new(tx * 2, ty * 2),
+            inner_rx - bounce_radius,
+            inner_ry - bounce_radius,
         );
-        Circle::with_center(c + bounce_offset, 6)
+        Circle::with_center(c + bounce_offset, BOUNCE_DIAMETER)
             .into_styled(PrimitiveStyle::with_fill(BUBBLE_HIGHLIGHT_COLOUR))
             .draw(display)
             .unwrap();
@@ -272,7 +297,7 @@ where
                 .stroke_color(BUBBLE_HIGHLIGHT_COLOUR)
                 .stroke_width(3)
                 .build();
-            Circle::with_center(c, FULL_BUBBLE_DIAMETER + 4)
+            Circle::with_center(c, FULL_BUBBLE_DIAMETER + POP_FLASH_EXTRA)
                 .into_styled(style)
                 .draw(display)
                 .unwrap();
@@ -282,7 +307,7 @@ where
                 .into_styled(PrimitiveStyle::with_stroke(BUBBLE_POPPING_RING_COLOUR, 3))
                 .draw(display)
                 .unwrap();
-            draw_pop_sparks(c, 13, 33, display);
+            draw_pop_sparks(c, POP_SPARK_INNER, POP_SPARK_OUTER, display);
         }
         2 => {
             Circle::with_center(c, (FULL_CELL_SIZE - 2) as u32)
@@ -293,7 +318,7 @@ where
                 .into_styled(PrimitiveStyle::with_fill(BUBBLE_POPPING_FLASH_COLOUR))
                 .draw(display)
                 .unwrap();
-            draw_pop_spark_dots(c, 31, display);
+            draw_pop_spark_dots(c, POP_SPARK_DOT_DIST, display);
         }
         3 => {
             Circle::with_center(c, FULL_BUBBLE_DIAMETER - 2)
