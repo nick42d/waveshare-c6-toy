@@ -1,12 +1,56 @@
 use crate::{
-    PlaySound, StartTimerEffect,
-    config_consts::{COMBO_WINDOW, MAX_COMBO, POP_ANIM_STEP_DUR, POP_ANIM_STEPS},
+    config_consts::{POP_ANIM_STEP_DUR, POP_ANIM_STEPS, RESET_WAVE_STEP_DUR},
     grid::{BubbleVisual, hit_test_bubble},
-    hardware_controllers::{BatteryInfo, SoundEffect},
+    hardware_controllers::{AudioController, BatteryInfo, SoundEffect},
     state::{ActivePop, ScreenShown, State},
+    utils::{TimerFuture, timer_future_at, timer_future_in},
 };
 use effect_lite::Effect;
 use embassy_time::Instant;
+
+#[must_use]
+#[derive(Debug, defmt::Format)]
+pub struct PlaySound(pub SoundEffect);
+
+impl Effect<&AudioController<'_>> for PlaySound {
+    type Output = ();
+    fn resolve(self, audio_controller: &AudioController<'_>) -> Self::Output {
+        audio_controller.play(self.0);
+    }
+}
+
+#[must_use]
+#[derive(Debug, defmt::Format)]
+pub enum StartTimerEffect {
+    PopAnim {
+        index: usize,
+        started_at: Instant,
+        next_at: Instant,
+    },
+    ResetAnim {
+        sheet_gen: u32,
+    },
+}
+
+impl Effect<()> for StartTimerEffect {
+    type Output = TimerFuture<Event>;
+    fn resolve(self, _: ()) -> Self::Output {
+        match self {
+            StartTimerEffect::PopAnim {
+                index,
+                started_at,
+                next_at,
+            } => timer_future_at(
+                Event::Timer(TimerEvent::PopAnimStep { index, started_at }),
+                next_at,
+            ),
+            StartTimerEffect::ResetAnim { sheet_gen } => timer_future_in(
+                Event::Timer(TimerEvent::ResetAnimStep { sheet_gen }),
+                RESET_WAVE_STEP_DUR,
+            ),
+        }
+    }
+}
 
 #[derive(Copy, Clone, Debug, defmt::Format)]
 pub enum Event {
@@ -44,90 +88,88 @@ impl Effect<&mut State> for Event {
     type Output = (Option<StartTimerEffect>, Option<PlaySound>);
 
     fn resolve(self, state: &mut State) -> Self::Output {
-        let mut timer_effect = None;
-        let mut sound_effect = None;
-
         match self {
             Event::Button(ButtonEvent::SoundToggle) => {
                 state.sound_enabled = !state.sound_enabled;
-                if state.sound_enabled {
-                    sound_effect = Some(PlaySound(SoundEffect::Pop {
-                        pitch_seed: 7,
-                        combo: 0,
-                    }));
-                }
+                let sound = state.sound_enabled.then_some(PlaySound(SoundEffect::Pop {
+                    pitch_seed: 7,
+                    combo: 0,
+                }));
+                (None, sound)
             }
             Event::Imu(ImuEvent::Shaken) => {
                 state.reset_sheet();
-                timer_effect = Some(StartTimerEffect::ResetAnim {
+                let timer = StartTimerEffect::ResetAnim {
                     sheet_gen: state.sheet_gen,
-                });
-                if state.sound_enabled {
-                    sound_effect = Some(PlaySound(SoundEffect::SheetReset));
-                }
+                };
+                let sound = state
+                    .sound_enabled
+                    .then_some(PlaySound(SoundEffect::SheetReset));
+                (Some(timer), sound)
             }
             Event::Imu(ImuEvent::TiltChanged { dx, dy }) => {
                 state.tilt_x = dx;
                 state.tilt_y = dy;
+                (None, None)
             }
-            Event::Touch(TouchEvent::Point { x, y }) => match state.screen_shown {
-                ScreenShown::AllPopped => {}
-                ScreenShown::Playing => {
-                    if let Some(index) = hit_test_bubble(state.crop, x, y)
-                        && state.bubbles[index] == BubbleVisual::Unpopped
-                        && let Some(slot) = state.active_pops.iter_mut().find(|s| s.is_none())
-                    {
-                        let now = Instant::now();
-                        if state.round_started_at.is_none() {
-                            state.round_started_at = Some(now);
-                        }
-                        if state
-                            .last_pop_at
-                            .is_some_and(|prev| now.saturating_duration_since(prev) <= COMBO_WINDOW)
-                        {
-                            state.combo_count = (state.combo_count + 1).min(MAX_COMBO);
-                        } else {
-                            state.combo_count = 0;
-                        }
-                        state.last_pop_at = Some(now);
-                        state.bubbles[index] = BubbleVisual::Popping(0);
-                        *slot = Some(ActivePop {
-                            index,
-                            started_at: now,
-                        });
-                        state.total_popped += 1;
-                        if state.sound_enabled {
-                            let pitch_seed = ((state.total_popped as u8).wrapping_mul(5))
-                                .wrapping_add(index as u8);
-                            sound_effect = Some(PlaySound(SoundEffect::Pop {
-                                pitch_seed,
-                                combo: state.combo_count,
-                            }));
-                        }
-                        timer_effect = Some(StartTimerEffect::PopAnim {
-                            index,
-                            started_at: now,
-                            next_at: now + POP_ANIM_STEP_DUR,
-                        });
-                    }
-                }
-            },
-            Event::Touch(TouchEvent::Released) => {}
+            Event::Touch(TouchEvent::Point { x, y }) => resolve_touch_point(x, y, state),
+            Event::Touch(TouchEvent::Released) => (None, None),
             Event::BatteryMonitorUpdate(info) => {
                 state.battery = Some(info);
+                (None, None)
             }
             Event::Timer(TimerEvent::PopAnimStep { index, started_at }) => {
-                (timer_effect, sound_effect) = resolve_pop_anim_step(index, started_at, state);
+                resolve_pop_anim_step(index, started_at, state)
             }
             Event::Timer(TimerEvent::ResetAnimStep { sheet_gen }) => {
-                if sheet_gen == state.sheet_gen && state.advance_reset_wave() {
-                    timer_effect = Some(StartTimerEffect::ResetAnim { sheet_gen });
-                }
+                let timer = (sheet_gen == state.sheet_gen && state.advance_reset_wave())
+                    .then_some(StartTimerEffect::ResetAnim { sheet_gen });
+                (timer, None)
             }
         }
-
-        (timer_effect, sound_effect)
     }
+}
+
+fn resolve_touch_point(
+    x: u16,
+    y: u16,
+    state: &mut State,
+) -> (Option<StartTimerEffect>, Option<PlaySound>) {
+    if state.screen_shown != ScreenShown::Playing {
+        return (None, None);
+    }
+    let Some(index) = hit_test_bubble(state.crop, x, y) else {
+        return (None, None);
+    };
+    if state.bubbles[index] != BubbleVisual::Unpopped {
+        return (None, None);
+    }
+    let Some(slot) = state.active_pops.iter_mut().find(|s| s.is_none()) else {
+        return (None, None);
+    };
+
+    let now = Instant::now();
+    state.round.record_pop(now);
+    state.bubbles[index] = BubbleVisual::Popping(0);
+    *slot = Some(ActivePop {
+        index,
+        started_at: now,
+    });
+    state.total_popped += 1;
+
+    let sound = state.sound_enabled.then(|| {
+        let pitch_seed = ((state.total_popped as u8).wrapping_mul(5)).wrapping_add(index as u8);
+        PlaySound(SoundEffect::Pop {
+            pitch_seed,
+            combo: state.round.combo_count,
+        })
+    });
+    let timer = Some(StartTimerEffect::PopAnim {
+        index,
+        started_at: now,
+        next_at: now + POP_ANIM_STEP_DUR,
+    });
+    (timer, sound)
 }
 
 fn resolve_pop_anim_step(
@@ -135,45 +177,39 @@ fn resolve_pop_anim_step(
     started_at: Instant,
     state: &mut State,
 ) -> (Option<StartTimerEffect>, Option<PlaySound>) {
-    let mut pop_anim_effect = None;
-    let mut sound_effect = None;
-
-    if let Some(slot) = state
+    let Some(slot) = state
         .active_pops
         .iter_mut()
         .find(|s| matches!(s, Some(pop) if pop.index == index && pop.started_at == started_at))
-        && let BubbleVisual::Popping(step) = state.bubbles[index]
-    {
-        let next_step = step + 1;
-        if next_step >= POP_ANIM_STEPS {
-            state.bubbles[index] = BubbleVisual::Popped;
-            *slot = None;
-            if state.all_playable_popped() {
-                state.sheets_popped += 1;
-                if let Some(started) = state.round_started_at {
-                    let elapsed_ms =
-                        Instant::now().saturating_duration_since(started).as_millis() as u32;
-                    state.last_clear_ms = Some(elapsed_ms);
-                    let new_best = state.best_clear_ms.is_none_or(|best| elapsed_ms < best);
-                    if new_best {
-                        state.best_clear_ms = Some(elapsed_ms);
-                    }
-                    state.is_new_best = new_best;
-                }
-                state.screen_shown = ScreenShown::AllPopped;
-                if state.sound_enabled {
-                    sound_effect = Some(PlaySound(SoundEffect::AllPopped));
-                }
-            }
-        } else {
-            state.bubbles[index] = BubbleVisual::Popping(next_step);
-            pop_anim_effect = Some(StartTimerEffect::PopAnim {
-                index,
-                started_at,
-                next_at: started_at + POP_ANIM_STEP_DUR * (next_step as u32 + 1),
-            });
-        }
+    else {
+        return (None, None);
+    };
+    let BubbleVisual::Popping(step) = state.bubbles[index] else {
+        return (None, None);
+    };
+
+    let next_step = step + 1;
+    if next_step < POP_ANIM_STEPS {
+        state.bubbles[index] = BubbleVisual::Popping(next_step);
+        let timer = Some(StartTimerEffect::PopAnim {
+            index,
+            started_at,
+            next_at: started_at + POP_ANIM_STEP_DUR * (next_step as u32 + 1),
+        });
+        return (timer, None);
     }
 
-    (pop_anim_effect, sound_effect)
+    state.bubbles[index] = BubbleVisual::Popped;
+    *slot = None;
+    if !state.all_playable_popped() {
+        return (None, None);
+    }
+
+    state.sheets_popped += 1;
+    state.round.record_clear(Instant::now());
+    state.screen_shown = ScreenShown::AllPopped;
+    let sound = state
+        .sound_enabled
+        .then_some(PlaySound(SoundEffect::AllPopped));
+    (None, sound)
 }

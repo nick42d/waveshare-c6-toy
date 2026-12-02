@@ -9,8 +9,6 @@ use esp_hal::i2s::master::I2sTx;
 
 pub const AUDIO_BUF_BYTES: usize = 8192;
 
-static AUDIO_SIGNAL: Signal<CriticalSectionRawMutex, SoundEffect> = Signal::new();
-
 #[derive(Copy, Clone, Debug, PartialEq, Eq, defmt::Format)]
 pub enum SoundEffect {
     Pop { pitch_seed: u8, combo: u8 },
@@ -20,15 +18,11 @@ pub enum SoundEffect {
 
 /// Lightweight handle for resolving `PlaySound` effects from the main event
 /// loop without holding the I2S peripheral directly.
-pub struct AudioController;
+pub struct AudioController<'a>(pub &'a Signal<CriticalSectionRawMutex, SoundEffect>);
 
-impl AudioController {
+impl AudioController<'_> {
     pub fn play(&self, effect: SoundEffect) {
-        AUDIO_SIGNAL.signal(effect);
-    }
-
-    pub fn get_signal(&self) -> &'static Signal<CriticalSectionRawMutex, SoundEffect> {
-        &AUDIO_SIGNAL
+        self.0.signal(effect);
     }
 }
 

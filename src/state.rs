@@ -1,7 +1,9 @@
 use crate::{
-    DISPLAY_SIGNAL,
     bubble_wrap_ui::DisplayState,
-    config_consts::{FULL_CELL_SIZE, FULL_GRID_COLS, FULL_GRID_ROWS, FULL_ROW_STEP, MAX_BUBBLES},
+    config_consts::{
+        COMBO_WINDOW, FULL_CELL_SIZE, FULL_GRID_COLS, FULL_GRID_ROWS, FULL_ROW_STEP,
+        MAX_ACTIVE_POPS, MAX_BUBBLES, MAX_COMBO,
+    },
     grid::{BubbleVisual, CropOffset, is_bubble_playable},
     hardware_controllers::BatteryInfo,
 };
@@ -22,10 +24,57 @@ pub enum ScreenShown {
     AllPopped,
 }
 
+#[derive(Default, defmt::Format)]
+pub struct RoundStats {
+    pub started_at: Option<Instant>,
+    pub last_pop_at: Option<Instant>,
+    pub combo_count: u8,
+    pub last_clear_ms: Option<u32>,
+    pub best_clear_ms: Option<u32>,
+    pub is_new_best: bool,
+}
+
+impl RoundStats {
+    pub fn record_pop(&mut self, now: Instant) {
+        if self.started_at.is_none() {
+            self.started_at = Some(now);
+        }
+        if self
+            .last_pop_at
+            .is_some_and(|prev| now.saturating_duration_since(prev) <= COMBO_WINDOW)
+        {
+            self.combo_count = (self.combo_count + 1).min(MAX_COMBO);
+        } else {
+            self.combo_count = 0;
+        }
+        self.last_pop_at = Some(now);
+    }
+
+    pub fn record_clear(&mut self, now: Instant) {
+        let Some(started) = self.started_at else {
+            return;
+        };
+        let elapsed_ms = now.saturating_duration_since(started).as_millis() as u32;
+        self.last_clear_ms = Some(elapsed_ms);
+        let new_best = self.best_clear_ms.is_none_or(|best| elapsed_ms < best);
+        if new_best {
+            self.best_clear_ms = Some(elapsed_ms);
+        }
+        self.is_new_best = new_best;
+    }
+
+    pub fn reset_round(&mut self) {
+        self.started_at = None;
+        self.last_pop_at = None;
+        self.combo_count = 0;
+        self.is_new_best = false;
+    }
+}
+
 #[derive(defmt::Format)]
 pub struct State {
     pub bubbles: [BubbleVisual; MAX_BUBBLES],
-    pub active_pops: [Option<ActivePop>; 8],
+    pub active_pops: [Option<ActivePop>; MAX_ACTIVE_POPS],
     pub sheets_popped: u32,
     pub total_popped: u32,
     pub sound_enabled: bool,
@@ -36,12 +85,7 @@ pub struct State {
     pub sheet_gen: u32,
     pub reset_wave_row: Option<u8>,
     rng_state: u32,
-    pub round_started_at: Option<Instant>,
-    pub last_pop_at: Option<Instant>,
-    pub combo_count: u8,
-    pub last_clear_ms: Option<u32>,
-    pub best_clear_ms: Option<u32>,
-    pub is_new_best: bool,
+    pub round: RoundStats,
     pub screen_shown: ScreenShown,
     pub last_display_state: Option<alloc::boxed::Box<DisplayState>>,
 }
@@ -52,7 +96,7 @@ impl State {
         let crop = Self::random_crop_from(&mut rng_state);
         Self {
             bubbles: [BubbleVisual::Unpopped; MAX_BUBBLES],
-            active_pops: [None; 8],
+            active_pops: [None; MAX_ACTIVE_POPS],
             sheets_popped: 0,
             total_popped: 0,
             sound_enabled: true,
@@ -63,12 +107,7 @@ impl State {
             sheet_gen: rng_state,
             reset_wave_row: None,
             rng_state,
-            round_started_at: None,
-            last_pop_at: None,
-            combo_count: 0,
-            last_clear_ms: None,
-            best_clear_ms: None,
-            is_new_best: false,
+            round: RoundStats::default(),
             screen_shown: ScreenShown::Playing,
             last_display_state: None,
         }
@@ -84,38 +123,20 @@ impl State {
         CropOffset { x: ox, y: oy }
     }
 
-    pub fn playable_count(&self) -> u8 {
-        let mut count = 0u8;
-        for i in 0..MAX_BUBBLES {
-            if is_bubble_playable(self.crop, i) {
-                count += 1;
-            }
-        }
-        count
-    }
-
     pub fn all_playable_popped(&self) -> bool {
-        for i in 0..MAX_BUBBLES {
-            if is_bubble_playable(self.crop, i) && self.bubbles[i] != BubbleVisual::Popped {
-                return false;
-            }
-        }
-        true
+        (0..MAX_BUBBLES)
+            .filter(|&i| is_bubble_playable(self.crop, i))
+            .all(|i| self.bubbles[i] == BubbleVisual::Popped)
     }
 
     pub fn reset_sheet(&mut self) {
-        self.bubbles = [BubbleVisual::Popped; MAX_BUBBLES];
-        for b in &mut self.bubbles[..FULL_GRID_COLS] {
-            *b = BubbleVisual::Inflating(0);
-        }
+        self.bubbles.fill(BubbleVisual::Popped);
+        self.bubbles[..FULL_GRID_COLS].fill(BubbleVisual::Inflating(0));
         self.reset_wave_row = Some(1);
-        self.active_pops = [None; 8];
+        self.active_pops.fill(None);
         self.crop = Self::random_crop_from(&mut self.rng_state);
         self.sheet_gen = self.rng_state;
-        self.round_started_at = None;
-        self.last_pop_at = None;
-        self.combo_count = 0;
-        self.is_new_best = false;
+        self.round.reset_round();
         self.screen_shown = ScreenShown::Playing;
     }
 
@@ -131,14 +152,8 @@ impl State {
         if let Some(row) = self.reset_wave_row {
             let start = row as usize * FULL_GRID_COLS;
             let end = (start + FULL_GRID_COLS).min(MAX_BUBBLES);
-            for b in &mut self.bubbles[start..end] {
-                *b = BubbleVisual::Inflating(0);
-            }
-            self.reset_wave_row = if row + 1 < FULL_GRID_ROWS as u8 {
-                Some(row + 1)
-            } else {
-                None
-            };
+            self.bubbles[start..end].fill(BubbleVisual::Inflating(0));
+            self.reset_wave_row = (row + 1 < FULL_GRID_ROWS as u8).then_some(row + 1);
         }
         self.reset_wave_row.is_some()
             || self
@@ -150,16 +165,15 @@ impl State {
     pub fn to_display_state(&self) -> DisplayState {
         match self.screen_shown {
             ScreenShown::Playing => {
-                let mut popped_count = 0u8;
-                let mut playable_count = 0u8;
-                for (i, visual) in self.bubbles.iter().enumerate() {
-                    if is_bubble_playable(self.crop, i) {
-                        playable_count += 1;
-                        if matches!(visual, BubbleVisual::Popped) {
-                            popped_count += 1;
-                        }
-                    }
-                }
+                let (popped_count, playable_count) = self
+                    .bubbles
+                    .iter()
+                    .enumerate()
+                    .filter(|&(i, _)| is_bubble_playable(self.crop, i))
+                    .fold((0u8, 0u8), |(popped, playable), (_, visual)| {
+                        let is_popped = u8::from(matches!(visual, BubbleVisual::Popped));
+                        (popped + is_popped, playable + 1)
+                    });
                 DisplayState::Playing {
                     bubbles: self.bubbles,
                     popped_count,
@@ -176,21 +190,24 @@ impl State {
             ScreenShown::AllPopped => DisplayState::AllPopped {
                 sheets_popped: self.sheets_popped,
                 total_popped: self.total_popped,
-                last_clear_ms: self.last_clear_ms,
-                best_clear_ms: self.best_clear_ms,
-                is_new_best: self.is_new_best,
+                last_clear_ms: self.round.last_clear_ms,
+                best_clear_ms: self.round.best_clear_ms,
+                is_new_best: self.round.is_new_best,
             },
         }
     }
-}
 
-pub fn output_state(state: &mut State) {
-    let next_display_state = state.to_display_state();
-    if state.last_display_state.as_deref() != Some(&next_display_state) {
-        DISPLAY_SIGNAL.signal(alloc::boxed::Box::new(next_display_state.clone()));
-        match state.last_display_state {
-            Some(ref mut boxed) => **boxed = next_display_state,
-            None => state.last_display_state = Some(alloc::boxed::Box::new(next_display_state)),
+    /// Returns the next display frame if it differs from the last emitted frame.
+    pub fn take_changed_display_state(&mut self) -> Option<alloc::boxed::Box<DisplayState>> {
+        let next = self.to_display_state();
+        if self.last_display_state.as_deref() == Some(&next) {
+            return None;
         }
+        let boxed = alloc::boxed::Box::new(next.clone());
+        match self.last_display_state {
+            Some(ref mut prev) => **prev = next,
+            None => self.last_display_state = Some(alloc::boxed::Box::new(next)),
+        }
+        Some(boxed)
     }
 }

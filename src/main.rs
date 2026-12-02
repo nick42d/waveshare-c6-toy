@@ -9,21 +9,20 @@
 
 use crate::bubble_wrap_ui::DisplayState;
 use crate::config_consts::{
-    AUDIO_SAMPLE_RATE_HZ, DISPLAY_SPI_FREQ_MHZ, I2C_FREQ_KHZ, RESET_WAVE_STEP_DUR,
-    assign_peripherals,
+    AUDIO_SAMPLE_RATE_HZ, DISPLAY_SPI_FREQ_MHZ, I2C_FREQ_KHZ, assign_peripherals,
 };
 use crate::hardware_controllers::{
     AUDIO_BUF_BYTES, AudioController, Axp2101Controller, Es8311AudioController, SPI_DMA_TX_BYTES,
     SharedI2cBus, SoundEffect, StripFramebuffer,
 };
 use crate::round_robin_select::{PollFirst2, unbiased_select_slice};
-use crate::state::effect::{Event, TimerEvent};
-use crate::state::{State, output_state};
+use crate::state::State;
+use crate::state::effect::Event;
 use crate::tasks::{
     audio_manager, battery_monitor, display_manager, imu_manager, sound_button_manager,
     touch_manager,
 };
-use crate::utils::{TimerFuture, timer_future_at, timer_future_in};
+use crate::utils::TimerFuture;
 use defmt::{debug, error, info};
 use effect_lite::Effect;
 use embassy_executor::Spawner;
@@ -32,7 +31,6 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::mutex::Mutex;
 use embassy_sync::signal::Signal;
-use embassy_time::Instant;
 use esp_hal::clock::CpuClock;
 use esp_hal::{dma_rx_buffer, dma_tx_buffer};
 use esp_hal::gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull};
@@ -64,6 +62,7 @@ static MESSAGE_CHANNEL: Channel<CriticalSectionRawMutex, Event, MESSAGE_CHANNEL_
     Channel::new();
 static DISPLAY_SIGNAL: Signal<CriticalSectionRawMutex, alloc::boxed::Box<DisplayState>> =
     Signal::new();
+static AUDIO_SIGNAL: Signal<CriticalSectionRawMutex, SoundEffect> = Signal::new();
 
 #[panic_handler]
 fn panic(panic_info: &core::panic::PanicInfo) -> ! {
@@ -153,13 +152,11 @@ async fn main(spawner: Spawner) -> ! {
         InputConfig::default().with_pull(Pull::Up),
     );
 
-    let audio_controller = AudioController;
+    let audio_controller = AudioController(&AUDIO_SIGNAL);
     let fb = STRIP_FB.init(StripFramebuffer::new());
     spawner.spawn(display_manager(spi, fb).unwrap());
     spawner.spawn(touch_manager(i2c_bus, tp_rst, tp_int, MESSAGE_CHANNEL.sender()).unwrap());
-    spawner.spawn(
-        audio_manager(i2s_tx, audio_tx_buf, audio_controller.get_signal()).unwrap(),
-    );
+    spawner.spawn(audio_manager(i2s_tx, audio_tx_buf, &AUDIO_SIGNAL).unwrap());
     spawner.spawn(sound_button_manager(key_btn, MESSAGE_CHANNEL.sender()).unwrap());
     spawner.spawn(imu_manager(i2c_bus, MESSAGE_CHANNEL.sender()).unwrap());
     spawner.spawn(battery_monitor(i2c_bus, MESSAGE_CHANNEL.sender()).unwrap());
@@ -170,7 +167,9 @@ async fn main(spawner: Spawner) -> ! {
     let rng = Rng::new();
 
     let mut state = State::new(rng.random());
-    output_state(&mut state);
+    if let Some(frame) = state.take_changed_display_state() {
+        DISPLAY_SIGNAL.signal(frame);
+    }
 
     let rx = MESSAGE_CHANNEL.receiver();
     let mut poll_first = PollFirst2::A;
@@ -213,50 +212,8 @@ async fn main(spawner: Spawner) -> ! {
             effect.resolve(&audio_controller);
         }
 
-        output_state(&mut state);
-    }
-}
-
-#[must_use]
-#[derive(Debug, defmt::Format)]
-pub struct PlaySound(pub SoundEffect);
-
-impl Effect<&AudioController> for PlaySound {
-    type Output = ();
-    fn resolve(self, audio_controller: &AudioController) -> Self::Output {
-        audio_controller.play(self.0);
-    }
-}
-
-#[must_use]
-#[derive(Debug, defmt::Format)]
-pub enum StartTimerEffect {
-    PopAnim {
-        index: usize,
-        started_at: Instant,
-        next_at: Instant,
-    },
-    ResetAnim {
-        sheet_gen: u32,
-    },
-}
-
-impl Effect<()> for StartTimerEffect {
-    type Output = TimerFuture<Event>;
-    fn resolve(self, _: ()) -> Self::Output {
-        match self {
-            StartTimerEffect::PopAnim {
-                index,
-                started_at,
-                next_at,
-            } => timer_future_at(
-                Event::Timer(TimerEvent::PopAnimStep { index, started_at }),
-                next_at,
-            ),
-            StartTimerEffect::ResetAnim { sheet_gen } => timer_future_in(
-                Event::Timer(TimerEvent::ResetAnimStep { sheet_gen }),
-                RESET_WAVE_STEP_DUR,
-            ),
+        if let Some(frame) = state.take_changed_display_state() {
+            DISPLAY_SIGNAL.signal(frame);
         }
     }
 }
