@@ -8,7 +8,19 @@ use esp_hal::dma::DmaTxBuf;
 use esp_hal::i2c::master::I2c;
 use esp_hal::i2s::master::I2sTx;
 
-pub const AUDIO_BUF_BYTES: usize = 49_152;
+const STEREO_FRAME_BYTES: usize = 4;
+
+const fn ms_to_frames(ms: usize) -> usize {
+    (AUDIO_SAMPLE_RATE_HZ as usize * ms) / 1000
+}
+
+const POP_FRAMES: usize = ms_to_frames(50);
+const CHIME_FRAMES: usize = ms_to_frames(128);
+const BALLOON_FRAMES: usize = ms_to_frames(768);
+const BALLOON_FADE_IN_FRAMES: usize = ms_to_frames(120);
+const BALLOON_FADE_OUT_FRAMES: usize = ms_to_frames(150);
+
+pub const AUDIO_BUF_BYTES: usize = BALLOON_FRAMES * STEREO_FRAME_BYTES;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, defmt::Format)]
 pub enum VolumeLevel {
@@ -171,21 +183,26 @@ const SINE_LUT: [i16; 64] = [
 ];
 
 fn synthesize_pcm(effect: SoundEffect, out: &mut [u8]) -> usize {
-    let max_frames = out.len() / 4;
+    let max_frames = out.len() / STEREO_FRAME_BYTES;
     let frames = match effect {
         SoundEffect::Pop { pitch_seed, combo } => {
-            synth_pop(pitch_seed, combo, out, max_frames.min(800))
+            synth_pop(pitch_seed, combo, out, max_frames.min(POP_FRAMES))
         }
-        SoundEffect::AllPopped => synth_chime(out, max_frames.min(2048)),
-        SoundEffect::SheetReset => synth_balloon_inflate(out, max_frames.min(12_288)),
+        SoundEffect::AllPopped => synth_chime(out, max_frames.min(CHIME_FRAMES)),
+        SoundEffect::SheetReset => synth_balloon_inflate(out, max_frames.min(BALLOON_FRAMES)),
     };
-    frames * 4
+    frames * STEREO_FRAME_BYTES
+}
+
+#[inline]
+fn sine_sample(phase: u32) -> i32 {
+    SINE_LUT[((phase >> 6) & 63) as usize] as i32
 }
 
 #[inline]
 fn write_stereo_frame(out: &mut [u8], frame_idx: usize, sample: i16) {
     let [lo, hi] = sample.to_le_bytes();
-    let base = frame_idx * 4;
+    let base = frame_idx * STEREO_FRAME_BYTES;
     out[base] = lo;
     out[base + 1] = hi;
     out[base + 2] = lo;
@@ -203,7 +220,7 @@ fn synth_pop(pitch_seed: u8, combo: u8, out: &mut [u8], frames: usize) -> usize 
         let env = (frames - i) as i32;
         let step = end_step + (start_step * (frames - i) as u32) / frames as u32;
         phase = phase.wrapping_add(step);
-        let tone = SINE_LUT[((phase >> 6) & 63) as usize] as i32;
+        let tone = sine_sample(phase);
 
         let click = if i < 120 {
             (noise.i16(..) as i32) * (120 - i as i32) / 240
@@ -227,7 +244,7 @@ fn synth_chime(out: &mut [u8], frames: usize) -> usize {
         let local_i = i - note_idx * note_len;
         let env = (note_len - local_i) as i32;
         phase = phase.wrapping_add(NOTE_STEPS[note_idx]);
-        let tone = SINE_LUT[((phase >> 6) & 63) as usize] as i32;
+        let tone = sine_sample(phase);
         let sample = (tone * env) / (note_len as i32 * 2);
         write_stereo_frame(out, i, sample.clamp(-32767, 32767) as i16);
     }
@@ -237,8 +254,6 @@ fn synth_chime(out: &mut [u8], frames: usize) -> usize {
 /// Balloon inflation sound: band-passed breathy airflow + rising rubbery
 /// resonance tone across the reset wave.
 fn synth_balloon_inflate(out: &mut [u8], frames: usize) -> usize {
-    const FADE_IN_FRAMES: usize = 1920; // 120 ms at 16 kHz
-    const FADE_OUT_FRAMES: usize = 2400; // 150 ms at 16 kHz
     let mut noise = fastrand::Rng::with_seed(0x5A3C_9911);
     let mut lp_fast: i32 = 0;
     let mut lp_slow: i32 = 0;
@@ -254,13 +269,13 @@ fn synth_balloon_inflate(out: &mut [u8], frames: usize) -> usize {
         // Rising rubbery tone: ~155 Hz (step 40) -> ~450 Hz (step 115)
         let step = 40 + ((i as u32 * 75) / total as u32);
         phase = phase.wrapping_add(step);
-        let tone = SINE_LUT[((phase >> 6) & 63) as usize] as i32;
+        let tone = sine_sample(phase);
 
-        let env = if i < FADE_IN_FRAMES {
-            i as i32 * 256 / FADE_IN_FRAMES as i32
-        } else if i + FADE_OUT_FRAMES >= total {
+        let env = if i < BALLOON_FADE_IN_FRAMES {
+            i as i32 * 256 / BALLOON_FADE_IN_FRAMES as i32
+        } else if i + BALLOON_FADE_OUT_FRAMES >= total {
             let rem = total.saturating_sub(i + 1);
-            rem as i32 * 256 / FADE_OUT_FRAMES as i32
+            rem as i32 * 256 / BALLOON_FADE_OUT_FRAMES as i32
         } else {
             256
         };
