@@ -7,9 +7,7 @@ use embedded_graphics::{
     mono_font::{MonoTextStyle, ascii::FONT_10X20},
     pixelcolor::Rgb565,
     prelude::*,
-    primitives::{
-        Circle, Line, PrimitiveStyle, PrimitiveStyleBuilder, Rectangle, RoundedRectangle,
-    },
+    primitives::{Circle, PrimitiveStyle, PrimitiveStyleBuilder, Rectangle, RoundedRectangle},
     text::{Alignment, Text},
 };
 
@@ -30,11 +28,6 @@ const CONFETTI_FALL_PX_PER_TICK: i32 = 2;
 const CONFETTI_SWAY_OFFSETS: [i32; 8] = [0, 4, 7, 4, 0, -4, -7, -4];
 const CONFETTI_SWAY_TICK_DIV: usize = 2;
 const CONFETTI_TUMBLE_TICK_DIV: usize = 3;
-const SPARKLE_TICK_DIV: usize = 4;
-const SPARKLE_ARM_PX: i32 = 5;
-const TITLE_SPARKLE_OFFSET_X: i32 = 82;
-const PROMPT_PULSE_TICK_DIV: usize = 10;
-const BORDER_PULSE_TICK_DIV: usize = 8;
 const TITLE_Y: i32 = 140;
 const LAST_TIME_Y: i32 = 182;
 const BEST_TIME_Y: i32 = 212;
@@ -127,37 +120,8 @@ where
     }
 }
 
-fn draw_sparkle<D>(center: Point, diagonal: bool, colour: Rgb565, display: &mut D)
+fn draw_all_popped_card<D>(card_offset: Point, shadow_offset: Point, display: &mut D)
 where
-    D: DrawTarget<Color = Rgb565>,
-    D::Error: core::fmt::Debug,
-{
-    let style = PrimitiveStyle::with_stroke(colour, 2);
-    let (a, b) = if diagonal {
-        let arm = SPARKLE_ARM_PX - 1;
-        (Point::new(arm, arm), Point::new(arm, -arm))
-    } else {
-        (
-            Point::new(SPARKLE_ARM_PX, 0),
-            Point::new(0, SPARKLE_ARM_PX),
-        )
-    };
-    Line::new(center - a, center + a)
-        .into_styled(style)
-        .draw(display)
-        .unwrap();
-    Line::new(center - b, center + b)
-        .into_styled(style)
-        .draw(display)
-        .unwrap();
-}
-
-fn draw_all_popped_card<D>(
-    card_offset: Point,
-    shadow_offset: Point,
-    inner_border_colour: Rgb565,
-    display: &mut D,
-) where
     D: DrawTarget<Color = Rgb565>,
     D::Error: core::fmt::Debug,
 {
@@ -192,7 +156,7 @@ fn draw_all_popped_card<D>(
         ),
     );
     RoundedRectangle::with_equal_corners(inner, Size::new(CARD_INNER_RADIUS, CARD_INNER_RADIUS))
-        .into_styled(PrimitiveStyle::with_stroke(inner_border_colour, 1))
+        .into_styled(PrimitiveStyle::with_stroke(HEADER_ACCENT_COLOUR, 1))
         .draw(display)
         .unwrap();
 }
@@ -211,39 +175,16 @@ impl CelebrationScreen {
             -i32::from(self.tilt_x) * CARD_SHADOW_PX_PER_STEP,
             -i32::from(self.tilt_y) * CARD_SHADOW_PX_PER_STEP + CARD_SHADOW_BASE_Y,
         );
-        let inner_border_colour =
-            if (usize::from(self.anim_tick) / BORDER_PULSE_TICK_DIV).is_multiple_of(2) {
-                HEADER_ACCENT_COLOUR
-            } else if self.is_new_best {
-                CELEBRATION_TEXT_COLOUR
-            } else {
-                BUBBLE_RIM_COLOUR
-            };
 
         display.clear(BACKGROUND_COLOUR).unwrap();
         draw_confetti(self.tilt_x, self.tilt_y, self.anim_tick, display);
-        draw_all_popped_card(card_offset, shadow_offset, inner_border_colour, display);
+        draw_all_popped_card(card_offset, shadow_offset, display);
 
         let cx = DISPLAY_W as i32 / 2;
 
         draw_centered_line(
             "ALL POPPED!",
             Point::new(cx, TITLE_Y) + card_offset,
-            CELEBRATION_TEXT_COLOUR,
-            display,
-        );
-
-        let sparkle_phase =
-            (usize::from(self.anim_tick) / SPARKLE_TICK_DIV).is_multiple_of(2);
-        draw_sparkle(
-            Point::new(cx - TITLE_SPARKLE_OFFSET_X, TITLE_Y - 6) + card_offset,
-            sparkle_phase,
-            CELEBRATION_TEXT_COLOUR,
-            display,
-        );
-        draw_sparkle(
-            Point::new(cx + TITLE_SPARKLE_OFFSET_X, TITLE_Y - 6) + card_offset,
-            !sparkle_phase,
             CELEBRATION_TEXT_COLOUR,
             display,
         );
@@ -298,16 +239,10 @@ impl CelebrationScreen {
             display,
         );
 
-        let prompt_colour =
-            if (usize::from(self.anim_tick) / PROMPT_PULSE_TICK_DIV).is_multiple_of(2) {
-                HEADER_ACCENT_COLOUR
-            } else {
-                HEADER_TEXT_COLOUR
-            };
         draw_centered_line(
             "Shake to reset",
             Point::new(cx, PROMPT_Y) + card_offset,
-            prompt_colour,
+            HEADER_ACCENT_COLOUR,
             display,
         );
     }
