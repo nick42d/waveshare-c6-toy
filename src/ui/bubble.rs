@@ -95,6 +95,24 @@ where
     }
 }
 
+fn clamp_offset_to_ellipse(offset: Point, max_rx: i32, max_ry: i32) -> Point {
+    if max_rx <= 0 || max_ry <= 0 {
+        return Point::zero();
+    }
+    let rx = max_rx as i64;
+    let ry = max_ry as i64;
+    let lhs = (offset.x as i64 * ry).pow(2) + (offset.y as i64 * rx).pow(2);
+    let limit = rx * ry;
+    if lhs <= limit * limit {
+        return offset;
+    }
+    let norm = ((lhs as u64).isqrt() + 1) as i64;
+    Point::new(
+        ((offset.x as i64 * limit) / norm) as i32,
+        ((offset.y as i64 * limit) / norm) as i32,
+    )
+}
+
 fn draw_bubble_unpopped<D>(
     center: Point,
     var: BubbleVariation,
@@ -109,6 +127,8 @@ fn draw_bubble_unpopped<D>(
     let ty = tilt_y as i32;
     let c = center + var.jitter;
     let dome_size = var.dome_size(FULL_BUBBLE_DIAMETER);
+    let inner_rx = dome_size.width as i32 / 2 - 3;
+    let inner_ry = dome_size.height as i32 / 2 - 3;
 
     Ellipse::with_center(c + Point::new(2 - tx, 3 - ty), dome_size)
         .into_styled(PrimitiveStyle::with_fill(BUBBLE_SHADOW_COLOUR))
@@ -125,22 +145,34 @@ fn draw_bubble_unpopped<D>(
         .draw(display)
         .unwrap();
 
-    Circle::with_center(
-        c + Point::new(-2 + tx, -2 + ty),
-        FULL_BUBBLE_DIAMETER - 16,
-    )
-    .into_styled(PrimitiveStyle::with_fill(BUBBLE_CORE_COLOUR))
-    .draw(display)
-    .unwrap();
+    let core_offset = clamp_offset_to_ellipse(
+        Point::new(-2 + tx, -2 + ty),
+        inner_rx - 18,
+        inner_ry - 18,
+    );
+    Circle::with_center(c + core_offset, FULL_BUBBLE_DIAMETER - 20)
+        .into_styled(PrimitiveStyle::with_fill(BUBBLE_CORE_COLOUR))
+        .draw(display)
+        .unwrap();
 
     draw_unpopped_creases(c, var.unpopped_crease, display);
 
-    let spec_center = c + Point::new(-4 + tx * 2, -4 + ty * 2);
-    Circle::with_center(spec_center, 11)
+    let spec_offset = clamp_offset_to_ellipse(
+        Point::new(-3 + tx * 2, -3 + ty * 2),
+        inner_rx - 6,
+        inner_ry - 6,
+    );
+    Circle::with_center(c + spec_offset, 11)
         .into_styled(PrimitiveStyle::with_fill(BUBBLE_HIGHLIGHT_COLOUR))
         .draw(display)
         .unwrap();
-    Circle::with_center(c + Point::new(9 - tx * 2, 9 - ty * 2), 5)
+
+    let bounce_offset = clamp_offset_to_ellipse(
+        Point::new(6 - tx * 2, 6 - ty * 2),
+        inner_rx - 3,
+        inner_ry - 3,
+    );
+    Circle::with_center(c + bounce_offset, 5)
         .into_styled(PrimitiveStyle::with_fill(BUBBLE_HIGHLIGHT_COLOUR))
         .draw(display)
         .unwrap();
