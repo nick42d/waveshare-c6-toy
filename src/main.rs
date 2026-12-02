@@ -13,16 +13,18 @@ use crate::config_consts::{
 };
 use crate::hardware_controllers::{
     AUDIO_BUF_BYTES, AudioController, AudioRequest, AudioSettingsStore, Axp2101Controller,
-    Es8311AudioController, SPI_DMA_TX_BYTES, SharedI2cBus, StripFramebuffer,
+    Es8311AudioController, Qmi8658ImuController, SPI_DMA_TX_BYTES, SharedI2cBus,
+    StripFramebuffer,
 };
 use crate::round_robin_select::{PollFirst2, unbiased_select_slice};
 use crate::state::State;
 use crate::state::effect::{ButtonEvent, Event};
 use crate::tasks::{
-    audio_manager, battery_monitor, button_manager, display_manager, imu_manager, touch_manager,
+    audio_manager, battery_monitor, button_manager, display_manager, imu_manager,
+    map_accel_to_screen, quantize_tilt, touch_manager,
 };
 use crate::utils::TimerFuture;
-use defmt::{debug, error, info};
+use defmt::{debug, error, info, warn};
 use effect_lite::Effect;
 use embassy_executor::Spawner;
 use embassy_futures::select::Either;
@@ -30,6 +32,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::mutex::Mutex;
 use embassy_sync::signal::Signal;
+use embassy_time::{Duration, Timer};
 use esp_hal::clock::CpuClock;
 use esp_hal::{dma_rx_buffer, dma_tx_buffer};
 use esp_hal::gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull};
@@ -174,7 +177,39 @@ async fn main(spawner: Spawner) -> ! {
     );
     spawner.spawn(button_manager(key_btn, ButtonEvent::SoundToggle, MESSAGE_CHANNEL.sender()).unwrap());
     spawner.spawn(button_manager(boot_btn, ButtonEvent::VolumeCycle, MESSAGE_CHANNEL.sender()).unwrap());
-    spawner.spawn(imu_manager(i2c_bus, MESSAGE_CHANNEL.sender()).unwrap());
+
+    let imu_init = {
+        let mut i2c = i2c_bus.lock().await;
+        Qmi8658ImuController::init(&mut i2c).await
+    };
+    let initial_tilt = match imu_init {
+        Ok(id) => {
+            info!("QMI8658 IMU initialized (WHO_AM_I = {:#04x})", id);
+            Timer::after(Duration::from_millis(12)).await;
+            let sample = {
+                let mut i2c = i2c_bus.lock().await;
+                Qmi8658ImuController::read_accel(&mut i2c).await
+            };
+            let initial_accel = match sample {
+                Ok((ax, ay, _az)) => map_accel_to_screen(ax, ay),
+                Err(e) => {
+                    warn!("QMI8658 initial read error: {}", e);
+                    (0, 0)
+                }
+            };
+            spawner
+                .spawn(imu_manager(i2c_bus, initial_accel, MESSAGE_CHANNEL.sender()).unwrap());
+            (
+                quantize_tilt(initial_accel.0, 0),
+                quantize_tilt(initial_accel.1, 0),
+            )
+        }
+        Err(e) => {
+            warn!("QMI8658 IMU init failed (shake/tilt disabled): {}", e);
+            (0, 0)
+        }
+    };
+
     spawner.spawn(battery_monitor(i2c_bus, MESSAGE_CHANNEL.sender()).unwrap());
 
     info!("Tasks spawned");
@@ -182,7 +217,7 @@ async fn main(spawner: Spawner) -> ! {
     let _rng_periph = peripherals.rng;
     let rng = Rng::new();
 
-    let mut state = State::new(rng.random(), initial_audio);
+    let mut state = State::new(rng.random(), initial_audio, initial_tilt);
     if let Some(frame) = state.take_changed_display_state() {
         DISPLAY_SIGNAL.signal(frame);
     }

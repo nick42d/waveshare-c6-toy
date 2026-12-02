@@ -92,7 +92,7 @@ pub struct State {
 }
 
 impl State {
-    pub fn new(rng_seed: u32, audio: AudioSettings) -> Self {
+    pub fn new(rng_seed: u32, audio: AudioSettings, initial_tilt: (i8, i8)) -> Self {
         let mut rng_state = if rng_seed == 0 { 0x1234_5678 } else { rng_seed };
         let crop = Self::random_crop_from(&mut rng_state);
         Self {
@@ -103,8 +103,8 @@ impl State {
             sound_enabled: audio.sound_enabled,
             volume: audio.volume,
             battery: None,
-            tilt_x: 0,
-            tilt_y: 0,
+            tilt_x: initial_tilt.0,
+            tilt_y: initial_tilt.1,
             crop,
             sheet_gen: rng_state,
             reset_wave_row: None,

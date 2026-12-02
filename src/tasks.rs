@@ -346,24 +346,12 @@ pub async fn button_manager(
 #[embassy_executor::task]
 pub async fn imu_manager(
     i2c_bus: &'static SharedI2cBus,
+    initial_accel: (i16, i16),
     tx: Sender<'static, CriticalSectionRawMutex, Event, MESSAGE_CHANNEL_SIZE>,
 ) {
-    let init_res = {
-        let mut i2c = i2c_bus.lock().await;
-        Qmi8658ImuController::init(&mut i2c).await
-    };
-    match init_res {
-        Ok(id) => info!("QMI8658 IMU initialized (WHO_AM_I = {:#04x})", id),
-        Err(e) => {
-            warn!("QMI8658 IMU init failed (shake disabled): {}", e);
-            return;
-        }
-    }
-
-    let mut ema_x: i32 = 0;
-    let mut ema_y: i32 = 0;
-    let mut last_dx: i8 = 0;
-    let mut last_dy: i8 = 0;
+    let (mut ema_x, mut ema_y) = (initial_accel.0 as i32, initial_accel.1 as i32);
+    let mut last_dx = quantize_tilt(initial_accel.0, 0);
+    let mut last_dy = quantize_tilt(initial_accel.1, 0);
     let mut last_tilt_sent = embassy_time::Instant::now();
 
     loop {
@@ -379,9 +367,7 @@ pub async fn imu_manager(
                 Timer::after(SHAKE_COOLDOWN_DUR).await;
             }
             Ok((ax, ay, _az)) => {
-                // QMI8658 is rotated 90 degrees relative to the display axes; map so
-                // (sx, sy) points uphill (toward overhead light) in screen coordinates.
-                let (sx, sy) = (-ay, ax);
+                let (sx, sy) = map_accel_to_screen(ax, ay);
                 ema_x = (ema_x + sx as i32) / 2;
                 ema_y = (ema_y + sy as i32) / 2;
                 let now = embassy_time::Instant::now();
@@ -407,7 +393,13 @@ pub async fn imu_manager(
     }
 }
 
-fn quantize_tilt(accel_lsb: i16, prev_step: i8) -> i8 {
+/// Maps QMI8658 raw `(ax, ay)` (rotated 90° relative to display) so `(sx, sy)`
+/// points uphill toward overhead light in screen coordinates.
+pub const fn map_accel_to_screen(ax: i16, ay: i16) -> (i16, i16) {
+    (-ay, ax)
+}
+
+pub fn quantize_tilt(accel_lsb: i16, prev_step: i8) -> i8 {
     let raw_step = (accel_lsb / TILT_STEP_LSB).clamp(-TILT_MAX_STEPS, TILT_MAX_STEPS) as i8;
     if raw_step == prev_step {
         return prev_step;

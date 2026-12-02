@@ -41,15 +41,22 @@ pub fn draw_bubble_at<D>(
         BubbleVisual::Unpopped => draw_bubble_unpopped(center, var, tilt_x, tilt_y, display),
         BubbleVisual::Popping(step) => draw_bubble_popping(center, var, step, display),
         BubbleVisual::Popped => draw_bubble_popped(center, var, display),
-        BubbleVisual::Inflating(step) => draw_bubble_inflating(center, step, display),
+        BubbleVisual::Inflating(step) => draw_bubble_inflating(center, step, tilt_x, tilt_y, display),
     }
 }
 
-fn draw_bubble_inflating<D>(center: Point, step: u8, display: &mut D)
-where
+fn draw_bubble_inflating<D>(
+    center: Point,
+    step: u8,
+    tilt_x: i8,
+    tilt_y: i8,
+    display: &mut D,
+) where
     D: DrawTarget<Color = Rgb565>,
     D::Error: core::fmt::Debug,
 {
+    let tx = tilt_x as i32;
+    let ty = tilt_y as i32;
     match step {
         0 => {
             let style = PrimitiveStyleBuilder::new()
@@ -72,22 +79,32 @@ where
                 .into_styled(style)
                 .draw(display)
                 .unwrap();
-            Circle::with_center(center + Point::new(-2, -2), 32)
+            let inner_r = 48 / 2 - 3;
+            let core_offset =
+                clamp_offset_to_ellipse(Point::new(-2 + tx, -2 + ty), inner_r - 16, inner_r - 16);
+            Circle::with_center(center + core_offset, 32)
                 .into_styled(PrimitiveStyle::with_fill(BUBBLE_CORE_COLOUR))
                 .draw(display)
                 .unwrap();
         }
         _ => {
+            let outer_diameter = FULL_BUBBLE_DIAMETER + 4;
             let style = PrimitiveStyleBuilder::new()
                 .fill_color(BUBBLE_CORE_COLOUR)
                 .stroke_color(BUBBLE_HIGHLIGHT_COLOUR)
                 .stroke_width(2)
                 .build();
-            Circle::with_center(center, FULL_BUBBLE_DIAMETER + 4)
+            Circle::with_center(center, outer_diameter)
                 .into_styled(style)
                 .draw(display)
                 .unwrap();
-            Circle::with_center(center + Point::new(-5, -5), 13)
+            let inner_r = outer_diameter as i32 / 2 - 3;
+            let spec_offset = clamp_offset_to_ellipse(
+                Point::new(-3 + tx * 2, -3 + ty * 2),
+                inner_r - 7,
+                inner_r - 7,
+            );
+            Circle::with_center(center + spec_offset, 13)
                 .into_styled(PrimitiveStyle::with_fill(BUBBLE_HIGHLIGHT_COLOUR))
                 .draw(display)
                 .unwrap();
