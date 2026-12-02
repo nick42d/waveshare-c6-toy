@@ -154,7 +154,7 @@ async fn main(spawner: Spawner) -> ! {
 
     let audio_controller = AudioController(&AUDIO_SIGNAL);
     let fb = STRIP_FB.init(StripFramebuffer::new());
-    spawner.spawn(display_manager(spi, fb).unwrap());
+    spawner.spawn(display_manager(spi, fb, &DISPLAY_SIGNAL).unwrap());
     spawner.spawn(touch_manager(i2c_bus, tp_rst, tp_int, MESSAGE_CHANNEL.sender()).unwrap());
     spawner.spawn(audio_manager(i2s_tx, audio_tx_buf, &AUDIO_SIGNAL).unwrap());
     spawner.spawn(sound_button_manager(key_btn, MESSAGE_CHANNEL.sender()).unwrap());

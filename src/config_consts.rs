@@ -47,6 +47,7 @@ pub const SHAKE_COOLDOWN_DUR: Duration = Duration::from_millis(1000);
 pub const TILT_UPDATE_INTERVAL: Duration = Duration::from_millis(50);
 pub const TILT_STEP_LSB: i16 = 320;
 pub const TILT_HYSTERESIS_LSB: i16 = 120;
+pub const TILT_MAX_STEPS: i16 = 6;
 // 2.3g threshold at +/-8g (4096 LSB/g): (4096 * 23 / 10)^2 = 9420^2
 pub const SHAKE_MAG_SQ_THRESHOLD: i64 = (4096 * 23 / 10) * (4096 * 23 / 10);
 

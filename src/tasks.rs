@@ -2,7 +2,7 @@ use crate::ui::{DisplayState, HeaderBar, draw, draw_playfield, header_rect};
 use crate::grid::{BubbleVisual, bubble_bounds_rect, playfield_rect};
 use crate::config_consts::{
     BATTERY_POLL_INTERVAL, BUTTON_DEBOUNCE_DUR, DISPLAY_MIN_FRAME_INTERVAL, DISPLAY_W,
-    SHAKE_COOLDOWN_DUR, SHAKE_POLL_INTERVAL, TILT_HYSTERESIS_LSB, TILT_STEP_LSB,
+    SHAKE_COOLDOWN_DUR, SHAKE_POLL_INTERVAL, TILT_HYSTERESIS_LSB, TILT_MAX_STEPS, TILT_STEP_LSB,
     TILT_UPDATE_INTERVAL, TOUCH_POLL_INTERVAL,
 };
 use crate::hardware_controllers::{
@@ -10,7 +10,7 @@ use crate::hardware_controllers::{
     Es8311AudioController, Qmi8658ImuController, SharedI2cBus, SoundEffect, StripFramebuffer,
 };
 use crate::state::effect::{ButtonEvent, Event, ImuEvent, TouchEvent};
-use crate::{DISPLAY_SIGNAL, MESSAGE_CHANNEL_SIZE};
+use crate::MESSAGE_CHANNEL_SIZE;
 use defmt::{info, warn};
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -22,27 +22,62 @@ use esp_hal::gpio::{Input, Output};
 use esp_hal::i2s::master::I2sTx;
 use esp_hal::spi::master::SpiDma;
 
+/// Paces display redraws to at most one frame per `DISPLAY_MIN_FRAME_INTERVAL`,
+/// dropping intermediate frames when updates arrive faster than the frame budget.
+struct FramePacer {
+    next_allowed: embassy_time::Instant,
+}
+
+impl FramePacer {
+    fn new() -> Self {
+        Self {
+            next_allowed: embassy_time::Instant::now(),
+        }
+    }
+
+    async fn wait_and_take(
+        &self,
+        signal: &Signal<CriticalSectionRawMutex, alloc::boxed::Box<DisplayState>>,
+    ) -> alloc::boxed::Box<DisplayState> {
+        let mut next_frame = signal.wait().await;
+        if embassy_time::Instant::now() < self.next_allowed {
+            Timer::at(self.next_allowed).await;
+            if let Some(newer) = signal.try_take() {
+                next_frame = newer;
+            }
+        }
+        next_frame
+    }
+
+    fn mark_finished(&mut self, frame_start: embassy_time::Instant) {
+        let finish = embassy_time::Instant::now();
+        // MissedTickBehavior::Delay semantics: cap at 30 FPS normally, and if
+        // rendering overran the 33 ms budget, delay the next frame relative to
+        // finish instead of bursting back-to-back.
+        let normal_next = frame_start + DISPLAY_MIN_FRAME_INTERVAL;
+        self.next_allowed = if finish >= normal_next {
+            finish + DISPLAY_MIN_FRAME_INTERVAL
+        } else {
+            normal_next
+        };
+    }
+}
+
 #[embassy_executor::task]
 pub async fn display_manager(
     spi: SpiDma<'static, esp_hal::Async>,
     fb: &'static mut StripFramebuffer,
+    display_signal: &'static Signal<CriticalSectionRawMutex, alloc::boxed::Box<DisplayState>>,
 ) {
     let mut display = Co5300DisplayController::new(spi, fb);
     display.init().await;
     info!("AMOLED initialized");
 
     let mut last_drawn: Option<alloc::boxed::Box<DisplayState>> = None;
-    let mut next_allowed = embassy_time::Instant::now();
+    let mut pacer = FramePacer::new();
 
     loop {
-        let mut next_frame = DISPLAY_SIGNAL.wait().await;
-        let now = embassy_time::Instant::now();
-        if now < next_allowed {
-            Timer::at(next_allowed).await;
-            if let Some(newer) = DISPLAY_SIGNAL.try_take() {
-                next_frame = newer;
-            }
-        }
+        let mut next_frame = pacer.wait_and_take(display_signal).await;
         let frame_start = embassy_time::Instant::now();
         if let Some((rt_x, rt_y)) =
             render_frame(&mut display, last_drawn.as_deref(), &next_frame).await
@@ -52,16 +87,7 @@ pub async fn display_manager(
             *tilt_y = rt_y;
         }
         last_drawn = Some(next_frame);
-        let finish = embassy_time::Instant::now();
-        // MissedTickBehavior::Delay semantics: cap at 30 FPS normally, and if
-        // rendering overran the 33 ms budget, delay the next frame relative to
-        // finish instead of bursting back-to-back.
-        let normal_next = frame_start + DISPLAY_MIN_FRAME_INTERVAL;
-        next_allowed = if finish >= normal_next {
-            finish + DISPLAY_MIN_FRAME_INTERVAL
-        } else {
-            normal_next
-        };
+        pacer.mark_finished(frame_start);
     }
 }
 
@@ -177,33 +203,37 @@ async fn render_changed_bubbles(
     tilt_x: i8,
     tilt_y: i8,
 ) {
-    let mut changed_count = 0usize;
-    let mut min_y = i32::MAX;
-    let mut max_y = i32::MIN;
-    for (i, (prev, curr)) in prev_bubbles.iter().zip(bubbles.iter()).enumerate() {
-        if prev != curr {
-            changed_count += 1;
-            let bounds = bubble_bounds_rect(crop, i);
-            min_y = min_y.min(bounds.top_left.y);
-            max_y = max_y.max(bounds.top_left.y + bounds.size.height as i32 - 1);
-        }
-    }
-    if changed_count > 0 {
-        let band = embedded_graphics::primitives::Rectangle::new(
-            embedded_graphics::prelude::Point::new(0, min_y),
-            embedded_graphics::prelude::Size::new(
-                DISPLAY_W as u32,
-                (max_y - min_y + 1).max(0) as u32,
-            ),
-        )
-        .intersection(&playfield_rect());
-        display
-            .draw_region(band, |target| {
-                let clip = target.strip_rect();
-                draw_playfield(crop, bubbles, sheet_gen, tilt_x, tilt_y, clip, target);
+    let dirty_y: Option<(i32, i32)> = prev_bubbles
+        .iter()
+        .zip(bubbles.iter())
+        .enumerate()
+        .filter(|&(_, (prev, curr))| prev != curr)
+        .map(|(i, _)| bubble_bounds_rect(crop, i))
+        .fold(None, |acc, bounds| {
+            let b_min = bounds.top_left.y;
+            let b_max = bounds.top_left.y + bounds.size.height as i32 - 1;
+            Some(match acc {
+                Some((min_y, max_y)) => (min_y.min(b_min), max_y.max(b_max)),
+                None => (b_min, b_max),
             })
-            .await;
-    }
+        });
+    let Some((min_y, max_y)) = dirty_y else {
+        return;
+    };
+    let band = embedded_graphics::primitives::Rectangle::new(
+        embedded_graphics::prelude::Point::new(0, min_y),
+        embedded_graphics::prelude::Size::new(
+            DISPLAY_W as u32,
+            (max_y - min_y + 1).max(0) as u32,
+        ),
+    )
+    .intersection(&playfield_rect());
+    display
+        .draw_region(band, |target| {
+            let clip = target.strip_rect();
+            draw_playfield(crop, bubbles, sheet_gen, tilt_x, tilt_y, clip, target);
+        })
+        .await;
 }
 
 #[embassy_executor::task]
@@ -348,7 +378,7 @@ pub async fn imu_manager(
 }
 
 fn quantize_tilt(accel_lsb: i16, prev_step: i8) -> i8 {
-    let raw_step = (accel_lsb / TILT_STEP_LSB).clamp(-6, 6) as i8;
+    let raw_step = (accel_lsb / TILT_STEP_LSB).clamp(-TILT_MAX_STEPS, TILT_MAX_STEPS) as i8;
     if raw_step == prev_step {
         return prev_step;
     }
