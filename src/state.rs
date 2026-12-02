@@ -111,7 +111,6 @@ pub struct State {
 impl State {
     pub fn new(
         audio: AudioSettings,
-        initial_tilt: (i8, i8),
         crop: CropOffset,
         next_style: impl FnMut() -> BubbleStyle,
     ) -> Self {
@@ -123,8 +122,8 @@ impl State {
             sound_enabled: audio.sound_enabled,
             volume: audio.volume,
             battery: None,
-            tilt_x: initial_tilt.0,
-            tilt_y: initial_tilt.1,
+            tilt_x: 0,
+            tilt_y: 0,
             crop,
             sheet_gen: 0,
             reset_wave_row: None,

@@ -20,8 +20,7 @@ use crate::round_robin_select::{PollFirst2, unbiased_select_slice};
 use crate::state::State;
 use crate::state::effect::{ButtonEvent, Event};
 use crate::tasks::{
-    audio_manager, battery_monitor, button_manager, display_manager, imu_manager, init_imu,
-    touch_manager,
+    audio_manager, battery_monitor, button_manager, display_manager, imu_manager, touch_manager,
 };
 use crate::utils::TimerFuture;
 use defmt::{debug, error, info};
@@ -177,14 +176,7 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(button_manager(key_btn, ButtonEvent::SoundToggle, MESSAGE_CHANNEL.sender()).unwrap());
     spawner.spawn(button_manager(boot_btn, ButtonEvent::VolumeCycle, MESSAGE_CHANNEL.sender()).unwrap());
 
-    let initial_tilt = match init_imu(i2c_bus).await {
-        Some((initial_accel, tilt)) => {
-            spawner.spawn(imu_manager(i2c_bus, initial_accel, MESSAGE_CHANNEL.sender()).unwrap());
-            tilt
-        }
-        None => (0, 0),
-    };
-
+    spawner.spawn(imu_manager(i2c_bus, MESSAGE_CHANNEL.sender()).unwrap());
     spawner.spawn(battery_monitor(i2c_bus, MESSAGE_CHANNEL.sender()).unwrap());
 
     info!("Tasks spawned");
@@ -194,7 +186,6 @@ async fn main(spawner: Spawner) -> ! {
 
     let mut state = State::new(
         initial_audio,
-        initial_tilt,
         CropOffset::random(&rng),
         || BubbleStyle::random(&rng),
     );

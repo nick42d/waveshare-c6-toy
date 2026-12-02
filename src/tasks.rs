@@ -364,7 +364,7 @@ pub async fn button_manager(
 
 /// Initialize the QMI8658 IMU, wait for its first settled accelerometer sample,
 /// and return `(screen_accel, quantized_tilt)` if the IMU is present.
-pub async fn init_imu(i2c_bus: &'static SharedI2cBus) -> Option<((i16, i16), (i8, i8))> {
+async fn init_imu(i2c_bus: &'static SharedI2cBus) -> Option<((i16, i16), (i8, i8))> {
     let init_res = {
         let mut i2c = i2c_bus.lock().await;
         Qmi8658ImuController::init(&mut i2c).await
@@ -410,12 +410,19 @@ pub async fn init_imu(i2c_bus: &'static SharedI2cBus) -> Option<((i16, i16), (i8
 #[embassy_executor::task]
 pub async fn imu_manager(
     i2c_bus: &'static SharedI2cBus,
-    initial_accel: (i16, i16),
     tx: Sender<'static, CriticalSectionRawMutex, Event, MESSAGE_CHANNEL_SIZE>,
 ) {
+    let Some((initial_accel, (mut last_dx, mut last_dy))) = init_imu(i2c_bus).await else {
+        return;
+    };
     let (mut ema_x, mut ema_y) = (initial_accel.0 as i32, initial_accel.1 as i32);
-    let mut last_dx = quantize_tilt(initial_accel.0, 0);
-    let mut last_dy = quantize_tilt(initial_accel.1, 0);
+    if last_dx != 0 || last_dy != 0 {
+        tx.send(Event::Imu(ImuEvent::TiltChanged {
+            dx: last_dx,
+            dy: last_dy,
+        }))
+        .await;
+    }
     let mut last_tilt_sent = embassy_time::Instant::now();
     let mut shake_cooldown_until = embassy_time::Instant::MIN;
 
