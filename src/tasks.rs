@@ -3,8 +3,9 @@ use crate::bubble_wrap_ui::{
     header_rect, playfield_rect,
 };
 use crate::config_consts::{
-    BATTERY_POLL_INTERVAL, BUTTON_DEBOUNCE_DUR, DISPLAY_W, SHAKE_COOLDOWN_DUR, SHAKE_POLL_INTERVAL,
-    TILT_HYSTERESIS_LSB, TILT_STEP_LSB, TILT_UPDATE_INTERVAL, TOUCH_POLL_INTERVAL,
+    BATTERY_POLL_INTERVAL, BUTTON_DEBOUNCE_DUR, DISPLAY_MIN_FRAME_INTERVAL, DISPLAY_W,
+    SHAKE_COOLDOWN_DUR, SHAKE_POLL_INTERVAL, TILT_HYSTERESIS_LSB, TILT_STEP_LSB,
+    TILT_UPDATE_INTERVAL, TOUCH_POLL_INTERVAL,
 };
 use crate::hardware_controllers::{
     Axp2101Controller, BatteryInfo, Co5300DisplayController, Cst9220TouchController,
@@ -34,9 +35,18 @@ pub async fn display_manager(
     info!("AMOLED initialized");
 
     let mut last_drawn: Option<alloc::boxed::Box<DisplayState>> = None;
+    let mut next_allowed = embassy_time::Instant::now();
 
     loop {
         let mut next_frame = DISPLAY_SIGNAL.wait().await;
+        let now = embassy_time::Instant::now();
+        if now < next_allowed {
+            Timer::at(next_allowed).await;
+            if let Some(newer) = DISPLAY_SIGNAL.try_take() {
+                next_frame = newer;
+            }
+        }
+        let frame_start = embassy_time::Instant::now();
         if let Some((rt_x, rt_y)) =
             render_frame(&mut display, last_drawn.as_deref(), &next_frame).await
             && let DisplayState::Playing { tilt_x, tilt_y, .. } = &mut *next_frame
@@ -45,6 +55,16 @@ pub async fn display_manager(
             *tilt_y = rt_y;
         }
         last_drawn = Some(next_frame);
+        let finish = embassy_time::Instant::now();
+        // MissedTickBehavior::Delay semantics: cap at 30 FPS normally, and if
+        // rendering overran the 33 ms budget, delay the next frame relative to
+        // finish instead of bursting back-to-back.
+        let normal_next = frame_start + DISPLAY_MIN_FRAME_INTERVAL;
+        next_allowed = if finish >= normal_next {
+            finish + DISPLAY_MIN_FRAME_INTERVAL
+        } else {
+            normal_next
+        };
     }
 }
 
