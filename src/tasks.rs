@@ -303,10 +303,11 @@ pub async fn imu_manager(
                 Timer::after(SHAKE_COOLDOWN_DUR).await;
             }
             Ok((ax, ay, _az)) => {
-                // QMI8658 is rotated 90 degrees relative to the display axes.
-                let (sx, sy) = (ay, -ax);
-                ema_x = (ema_x * 2 + sx as i32) / 3;
-                ema_y = (ema_y * 2 + sy as i32) / 3;
+                // QMI8658 is rotated 90 degrees relative to the display axes; map so
+                // (sx, sy) points uphill (toward overhead light) in screen coordinates.
+                let (sx, sy) = (-ay, ax);
+                ema_x = (ema_x + sx as i32) / 2;
+                ema_y = (ema_y + sy as i32) / 2;
                 let now = embassy_time::Instant::now();
                 if now.saturating_duration_since(last_tilt_sent) >= TILT_UPDATE_INTERVAL {
                     let next_dx = quantize_tilt(ema_x as i16, last_dx);
