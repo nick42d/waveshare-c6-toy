@@ -11,6 +11,7 @@ use crate::ui::DisplayState;
 use crate::config_consts::{
     AUDIO_SAMPLE_RATE_HZ, DISPLAY_SPI_FREQ_MHZ, I2C_FREQ_KHZ, assign_peripherals,
 };
+use crate::grid::{BubbleStyle, CropOffset};
 use crate::hardware_controllers::{
     AUDIO_BUF_BYTES, AudioController, AudioRequest, AudioSettingsStore, Axp2101Controller,
     Es8311AudioController, Qmi8658ImuController, SPI_DMA_TX_BYTES, SharedI2cBus,
@@ -229,7 +230,12 @@ async fn main(spawner: Spawner) -> ! {
     let _rng_periph = peripherals.rng;
     let rng = Rng::new();
 
-    let mut state = State::new(rng.random(), initial_audio, initial_tilt);
+    let mut state = State::new(
+        initial_audio,
+        initial_tilt,
+        CropOffset::random(&rng),
+        || BubbleStyle::random(&rng),
+    );
     if let Some(frame) = state.take_changed_display_state() {
         DISPLAY_SIGNAL.signal(frame);
     }
@@ -263,7 +269,10 @@ async fn main(spawner: Spawner) -> ! {
             }
         };
 
-        let (pop_anim_effect, sound_effect) = event.resolve(&mut state);
+        let (pop_anim_effect, sound_effect, needs_sheet_layout) = event.resolve(&mut state);
+        if needs_sheet_layout {
+            state.set_sheet_layout(CropOffset::random(&rng), || BubbleStyle::random(&rng));
+        }
         settings_store.save(state.audio_settings());
 
         if let Some(effect) = pop_anim_effect {

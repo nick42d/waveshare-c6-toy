@@ -64,11 +64,6 @@ pub const BATTERY_BOLT_COLOUR: Rgb565 = Rgb565::CSS_GOLD;
 pub const SPEAKER_ON_COLOUR: Rgb565 = Rgb565::CSS_AQUAMARINE;
 pub const SPEAKER_OFF_COLOUR: Rgb565 = Rgb565::CSS_TOMATO;
 pub const BUBBLE_FILL_COLOUR: Rgb565 = Rgb565::new(6, 26, 24);
-pub const BUBBLE_FILL_VARIANTS: [Rgb565; 3] = [
-    BUBBLE_FILL_COLOUR,
-    Rgb565::new(5, 24, 23),
-    Rgb565::new(7, 29, 26),
-];
 pub const BUBBLE_CORE_COLOUR: Rgb565 = Rgb565::new(9, 34, 30);
 pub const BUBBLE_RIM_COLOUR: Rgb565 = Rgb565::CSS_CYAN;
 pub const BUBBLE_SHADOW_COLOUR: Rgb565 = Rgb565::new(2, 8, 8);

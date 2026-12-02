@@ -1,10 +1,9 @@
 use crate::{
     ui::DisplayState,
     config_consts::{
-        COMBO_WINDOW, FULL_CELL_SIZE, FULL_GRID_COLS, FULL_GRID_ROWS, FULL_ROW_STEP,
-        MAX_ACTIVE_POPS, MAX_BUBBLES, MAX_COMBO,
+        COMBO_WINDOW, FULL_GRID_COLS, FULL_GRID_ROWS, MAX_ACTIVE_POPS, MAX_BUBBLES, MAX_COMBO,
     },
-    grid::{BubbleVisual, CropOffset, is_bubble_playable},
+    grid::{Bubble, BubbleStyle, BubbleVisual, CropOffset, is_bubble_playable},
     hardware_controllers::{AudioSettings, BatteryInfo, VolumeLevel},
 };
 use embassy_time::Instant;
@@ -71,9 +70,28 @@ impl RoundStats {
     }
 }
 
+fn alloc_bubbles(
+    mut next_style: impl FnMut() -> BubbleStyle,
+) -> alloc::boxed::Box<[Bubble; MAX_BUBBLES]> {
+    let mut v = alloc::vec::Vec::with_capacity(MAX_BUBBLES);
+    for _ in 0..MAX_BUBBLES {
+        v.push(Bubble {
+            visual: BubbleVisual::Unpopped,
+            style: next_style(),
+        });
+    }
+    v.into_boxed_slice().try_into().ok().unwrap()
+}
+
+fn clone_bubbles(bubbles: &[Bubble; MAX_BUBBLES]) -> alloc::boxed::Box<[Bubble; MAX_BUBBLES]> {
+    let mut v = alloc::vec::Vec::with_capacity(MAX_BUBBLES);
+    v.extend_from_slice(bubbles);
+    v.into_boxed_slice().try_into().ok().unwrap()
+}
+
 #[derive(defmt::Format)]
 pub struct State {
-    pub bubbles: [BubbleVisual; MAX_BUBBLES],
+    pub bubbles: alloc::boxed::Box<[Bubble; MAX_BUBBLES]>,
     pub active_pops: [Option<ActivePop>; MAX_ACTIVE_POPS],
     pub sheets_popped: u32,
     pub total_popped: u32,
@@ -85,18 +103,20 @@ pub struct State {
     pub crop: CropOffset,
     pub sheet_gen: u32,
     pub reset_wave_row: Option<u8>,
-    rng_state: u32,
     pub round: RoundStats,
     pub screen_shown: ScreenShown,
     pub last_display_state: Option<alloc::boxed::Box<DisplayState>>,
 }
 
 impl State {
-    pub fn new(rng_seed: u32, audio: AudioSettings, initial_tilt: (i8, i8)) -> Self {
-        let mut rng_state = if rng_seed == 0 { 0x1234_5678 } else { rng_seed };
-        let crop = Self::random_crop_from(&mut rng_state);
+    pub fn new(
+        audio: AudioSettings,
+        initial_tilt: (i8, i8),
+        crop: CropOffset,
+        next_style: impl FnMut() -> BubbleStyle,
+    ) -> Self {
         Self {
-            bubbles: [BubbleVisual::Unpopped; MAX_BUBBLES],
+            bubbles: alloc_bubbles(next_style),
             active_pops: [None; MAX_ACTIVE_POPS],
             sheets_popped: 0,
             total_popped: 0,
@@ -106,45 +126,48 @@ impl State {
             tilt_x: initial_tilt.0,
             tilt_y: initial_tilt.1,
             crop,
-            sheet_gen: rng_state,
+            sheet_gen: 0,
             reset_wave_row: None,
-            rng_state,
             round: RoundStats::default(),
             screen_shown: ScreenShown::Playing,
             last_display_state: None,
         }
     }
 
-    fn random_crop_from(rng_state: &mut u32) -> CropOffset {
-        let mut rng = fastrand::Rng::with_seed(*rng_state as u64);
-        let span_x = (FULL_CELL_SIZE / 2) as u32;
-        let span_y = (FULL_ROW_STEP / 2) as u32;
-        let ox = rng.u32(0..span_x) as i32 * 2;
-        let oy = rng.u32(0..span_y) as i32 * 2;
-        *rng_state = rng.u32(..);
-        CropOffset { x: ox, y: oy }
-    }
-
     pub fn all_playable_popped(&self) -> bool {
         (0..MAX_BUBBLES)
             .filter(|&i| is_bubble_playable(self.crop, i))
-            .all(|i| self.bubbles[i] == BubbleVisual::Popped)
+            .all(|i| self.bubbles[i].visual == BubbleVisual::Popped)
     }
 
     pub fn reset_sheet(&mut self) {
-        self.bubbles.fill(BubbleVisual::Popped);
-        self.bubbles[..FULL_GRID_COLS].fill(BubbleVisual::Inflating(0));
+        for b in self.bubbles.iter_mut() {
+            b.visual = BubbleVisual::Popped;
+        }
+        for b in &mut self.bubbles[..FULL_GRID_COLS] {
+            b.visual = BubbleVisual::Inflating(0);
+        }
         self.reset_wave_row = Some(1);
         self.active_pops.fill(None);
-        self.crop = Self::random_crop_from(&mut self.rng_state);
-        self.sheet_gen = self.rng_state;
+        self.sheet_gen = self.sheet_gen.wrapping_add(1);
         self.round.reset_round();
         self.screen_shown = ScreenShown::Playing;
     }
 
+    pub fn set_sheet_layout(
+        &mut self,
+        crop: CropOffset,
+        mut next_style: impl FnMut() -> BubbleStyle,
+    ) {
+        self.crop = crop;
+        for b in self.bubbles.iter_mut() {
+            b.style = next_style();
+        }
+    }
+
     pub fn advance_reset_wave(&mut self) -> bool {
-        for b in &mut self.bubbles {
-            *b = match *b {
+        for b in self.bubbles.iter_mut() {
+            b.visual = match b.visual {
                 BubbleVisual::Inflating(0) => BubbleVisual::Inflating(1),
                 BubbleVisual::Inflating(1) => BubbleVisual::Inflating(2),
                 BubbleVisual::Inflating(_) => BubbleVisual::Unpopped,
@@ -154,14 +177,16 @@ impl State {
         if let Some(row) = self.reset_wave_row {
             let start = row as usize * FULL_GRID_COLS;
             let end = (start + FULL_GRID_COLS).min(MAX_BUBBLES);
-            self.bubbles[start..end].fill(BubbleVisual::Inflating(0));
+            for b in &mut self.bubbles[start..end] {
+                b.visual = BubbleVisual::Inflating(0);
+            }
             self.reset_wave_row = (row + 1 < FULL_GRID_ROWS as u8).then_some(row + 1);
         }
         self.reset_wave_row.is_some()
             || self
                 .bubbles
                 .iter()
-                .any(|b| matches!(b, BubbleVisual::Inflating(_)))
+                .any(|b| matches!(b.visual, BubbleVisual::Inflating(_)))
     }
 
     pub fn audio_settings(&self) -> AudioSettings {
@@ -179,12 +204,12 @@ impl State {
                     .iter()
                     .enumerate()
                     .filter(|&(i, _)| is_bubble_playable(self.crop, i))
-                    .fold((0u8, 0u8), |(popped, playable), (_, visual)| {
-                        let is_popped = u8::from(matches!(visual, BubbleVisual::Popped));
+                    .fold((0u8, 0u8), |(popped, playable), (_, bubble)| {
+                        let is_popped = u8::from(matches!(bubble.visual, BubbleVisual::Popped));
                         (popped + is_popped, playable + 1)
                     });
                 DisplayState::Playing {
-                    bubbles: self.bubbles,
+                    bubbles: clone_bubbles(&self.bubbles),
                     popped_count,
                     playable_count,
                     sheets_popped: self.sheets_popped,
@@ -209,14 +234,13 @@ impl State {
 
     /// Returns the next display frame if it differs from the last emitted frame.
     pub fn take_changed_display_state(&mut self) -> Option<alloc::boxed::Box<DisplayState>> {
-        let next = self.to_display_state();
-        if self.last_display_state.as_deref() == Some(&next) {
+        let boxed = alloc::boxed::Box::new(self.to_display_state());
+        if self.last_display_state.as_deref() == Some(&*boxed) {
             return None;
         }
-        let boxed = alloc::boxed::Box::new(next.clone());
         match self.last_display_state {
-            Some(ref mut prev) => **prev = next,
-            None => self.last_display_state = Some(alloc::boxed::Box::new(next)),
+            Some(ref mut prev) => prev.clone_from(&boxed),
+            None => self.last_display_state = Some(boxed.clone()),
         }
         Some(boxed)
     }

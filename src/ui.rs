@@ -1,6 +1,6 @@
 use crate::config_consts::{DISPLAY_W, HEADER_H, MAX_BUBBLES, SHEET_BG_COLOUR};
 use crate::grid::{
-    BubbleVariation, BubbleVisual, CropOffset, bubble_bounds_rect, bubble_center, playfield_rect,
+    Bubble, CropOffset, bubble_bounds_rect, bubble_center, playfield_rect,
 };
 use crate::hardware_controllers::{BatteryInfo, VolumeLevel};
 use embedded_graphics::{
@@ -19,7 +19,7 @@ pub use header::HeaderBar;
 #[derive(Clone, PartialEq, Eq, defmt::Format)]
 pub enum DisplayState {
     Playing {
-        bubbles: [BubbleVisual; MAX_BUBBLES],
+        bubbles: alloc::boxed::Box<[Bubble; MAX_BUBBLES]>,
         popped_count: u8,
         playable_count: u8,
         sheets_popped: u32,
@@ -66,21 +66,13 @@ where
             tilt_x,
             tilt_y,
             crop,
-            sheet_gen,
+            sheet_gen: _,
         } => {
             // Draw playfield before header so top-row bubbles are cropped cleanly
             // beneath the header bar on boot and full-screen redraws.
             let pf_clip = clip.intersection(&playfield_rect());
             if pf_clip.size.width > 0 && pf_clip.size.height > 0 {
-                draw_playfield(
-                    *crop,
-                    bubbles,
-                    *sheet_gen,
-                    *tilt_x,
-                    *tilt_y,
-                    pf_clip,
-                    display,
-                );
+                draw_playfield(*crop, bubbles, *tilt_x, *tilt_y, pf_clip, display);
             }
             if rects_overlap(header_rect(), clip) {
                 HeaderBar {
@@ -115,8 +107,7 @@ where
 
 pub fn draw_playfield<D>(
     crop: CropOffset,
-    bubbles: &[BubbleVisual; MAX_BUBBLES],
-    sheet_gen: u32,
+    bubbles: &[Bubble; MAX_BUBBLES],
     tilt_x: i8,
     tilt_y: i8,
     clip: Rectangle,
@@ -133,12 +124,11 @@ pub fn draw_playfield<D>(
         .into_styled(PrimitiveStyle::with_fill(SHEET_BG_COLOUR))
         .draw(display)
         .unwrap();
-    for (i, visual) in bubbles.iter().enumerate() {
+    for (i, bubble) in bubbles.iter().enumerate() {
         if rects_overlap(bubble_bounds_rect(crop, i), pf_clip) {
             bubble::draw_bubble_at(
                 bubble_center(crop, i),
-                BubbleVariation::for_bubble(sheet_gen, i),
-                *visual,
+                *bubble,
                 tilt_x,
                 tilt_y,
                 display,

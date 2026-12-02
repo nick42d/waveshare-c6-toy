@@ -4,7 +4,7 @@ use crate::config_consts::{
     BUBBLE_POPPING_SPARK_COLOUR, BUBBLE_RIM_COLOUR, BUBBLE_SHADOW_COLOUR, FULL_BUBBLE_DIAMETER,
     FULL_CELL_SIZE,
 };
-use crate::grid::{BubbleVariation, BubbleVisual};
+use crate::grid::{Bubble, BubbleVisual, PoppedCrease, UnpoppedCrease};
 use embedded_graphics::{
     pixelcolor::Rgb565,
     prelude::*,
@@ -28,8 +28,7 @@ fn radial_offset(dir: (i32, i32), radius: i32) -> Point {
 
 pub fn draw_bubble_at<D>(
     center: Point,
-    var: BubbleVariation,
-    visual: BubbleVisual,
+    bubble: Bubble,
     tilt_x: i8,
     tilt_y: i8,
     display: &mut D,
@@ -37,12 +36,14 @@ pub fn draw_bubble_at<D>(
     D: DrawTarget<Color = Rgb565>,
     D::Error: core::fmt::Debug,
 {
-    match visual {
-        BubbleVisual::Unpopped => draw_bubble_unpopped(center, var, tilt_x, tilt_y, display),
-        BubbleVisual::Popping(step) => draw_bubble_popping(center, var, step, display),
-        BubbleVisual::Popped => draw_bubble_popped(center, var, display),
+    match bubble.visual {
+        BubbleVisual::Unpopped => {
+            draw_bubble_unpopped(center, bubble.style, tilt_x, tilt_y, display)
+        }
+        BubbleVisual::Popping(step) => draw_bubble_popping(center, bubble.style, step, display),
+        BubbleVisual::Popped => draw_bubble_popped(center, bubble.style, display),
         BubbleVisual::Inflating(step) => {
-            draw_bubble_inflating(center + var.jitter, step, tilt_x, tilt_y, display)
+            draw_bubble_inflating(center + bubble.style.jitter(), step, tilt_x, tilt_y, display)
         }
     }
 }
@@ -134,7 +135,7 @@ fn clamp_offset_to_ellipse(offset: Point, max_rx: i32, max_ry: i32) -> Point {
 
 fn draw_bubble_unpopped<D>(
     center: Point,
-    var: BubbleVariation,
+    style: crate::grid::BubbleStyle,
     tilt_x: i8,
     tilt_y: i8,
     display: &mut D,
@@ -144,8 +145,8 @@ fn draw_bubble_unpopped<D>(
 {
     let tx = tilt_x as i32;
     let ty = tilt_y as i32;
-    let c = center + var.jitter;
-    let dome_size = var.dome_size(FULL_BUBBLE_DIAMETER);
+    let c = center + style.jitter();
+    let dome_size = style.dome_size(FULL_BUBBLE_DIAMETER);
     let inner_rx = dome_size.width as i32 / 2 - 3;
     let inner_ry = dome_size.height as i32 / 2 - 3;
 
@@ -155,7 +156,7 @@ fn draw_bubble_unpopped<D>(
         .unwrap();
 
     let dome_style = PrimitiveStyleBuilder::new()
-        .fill_color(var.fill_colour)
+        .fill_color(style.tint.colour())
         .stroke_color(BUBBLE_RIM_COLOUR)
         .stroke_width(2)
         .build();
@@ -176,7 +177,7 @@ fn draw_bubble_unpopped<D>(
         .draw(display)
         .unwrap();
 
-    draw_unpopped_creases(c, var.unpopped_crease, display);
+    draw_unpopped_creases(c, style.unpopped_crease, display);
 
     let spec_offset = clamp_offset_to_ellipse(
         Point::new(-3 + tx * 2, -3 + ty * 2),
@@ -199,37 +200,37 @@ fn draw_bubble_unpopped<D>(
         .unwrap();
 }
 
-fn draw_unpopped_creases<D>(center: Point, variant: usize, display: &mut D)
+fn draw_unpopped_creases<D>(center: Point, variant: UnpoppedCrease, display: &mut D)
 where
     D: DrawTarget<Color = Rgb565>,
     D::Error: core::fmt::Debug,
 {
     let hi_style = PrimitiveStyle::with_stroke(BUBBLE_POPPING_FLASH_COLOUR, 1);
     let sh_style = PrimitiveStyle::with_stroke(BUBBLE_SHADOW_COLOUR, 1);
-    let creases: &[(Point, Point)] = match variant % 6 {
-        0 => &[
+    let creases: &[(Point, Point)] = match variant {
+        UnpoppedCrease::DiagonalPair => &[
             (Point::new(-16, 4), Point::new(-5, 16)),
             (Point::new(5, -17), Point::new(17, -6)),
         ],
-        1 => &[
+        UnpoppedCrease::TopArcBottom => &[
             (Point::new(-14, -12), Point::new(-2, -18)),
             (Point::new(3, 15), Point::new(16, 6)),
             (Point::new(-16, 8), Point::new(-9, 14)),
         ],
-        2 => &[
+        UnpoppedCrease::LeftSweep => &[
             (Point::new(-17, -4), Point::new(-6, 13)),
             (Point::new(8, -14), Point::new(16, 2)),
         ],
-        3 => &[
+        UnpoppedCrease::ThreeCorner => &[
             (Point::new(-11, -15), Point::new(4, -17)),
             (Point::new(-15, 7), Point::new(-3, 16)),
             (Point::new(9, 10), Point::new(17, -2)),
         ],
-        4 => &[
+        UnpoppedCrease::CrossSweep => &[
             (Point::new(-17, 2), Point::new(-8, -13)),
             (Point::new(2, 16), Point::new(16, 8)),
         ],
-        _ => &[
+        UnpoppedCrease::BottomArcTop => &[
             (Point::new(-14, 11), Point::new(0, 17)),
             (Point::new(7, -15), Point::new(17, -3)),
             (Point::new(-16, -6), Point::new(-10, 3)),
@@ -248,12 +249,12 @@ where
     }
 }
 
-fn draw_bubble_popping<D>(center: Point, var: BubbleVariation, step: u8, display: &mut D)
+fn draw_bubble_popping<D>(center: Point, style: crate::grid::BubbleStyle, step: u8, display: &mut D)
 where
     D: DrawTarget<Color = Rgb565>,
     D::Error: core::fmt::Debug,
 {
-    let c = center + var.jitter;
+    let c = center + style.jitter();
     match step {
         0 => {
             let style = PrimitiveStyleBuilder::new()
@@ -289,10 +290,10 @@ where
                 .into_styled(PrimitiveStyle::with_stroke(BUBBLE_RIM_COLOUR, 2))
                 .draw(display)
                 .unwrap();
-            draw_bubble_popped(center, var, display);
+            draw_bubble_popped(center, style, display);
         }
         _ => {
-            draw_bubble_popped(center, var, display);
+            draw_bubble_popped(center, style, display);
             Circle::with_center(c, FULL_BUBBLE_DIAMETER - 2)
                 .into_styled(PrimitiveStyle::with_stroke(BUBBLE_POPPED_RIM_COLOUR, 1))
                 .draw(display)
@@ -332,39 +333,39 @@ where
     }
 }
 
-fn draw_bubble_popped<D>(center: Point, var: BubbleVariation, display: &mut D)
+fn draw_bubble_popped<D>(center: Point, style: crate::grid::BubbleStyle, display: &mut D)
 where
     D: DrawTarget<Color = Rgb565>,
     D::Error: core::fmt::Debug,
 {
-    let c = center + var.jitter;
+    let c = center + style.jitter();
     let flat_style = PrimitiveStyleBuilder::new()
         .fill_color(BUBBLE_POPPED_FILL_COLOUR)
         .stroke_color(BUBBLE_POPPED_RIM_COLOUR)
         .stroke_width(1)
         .build();
-    Ellipse::with_center(c, var.dome_size(FULL_BUBBLE_DIAMETER - 2))
+    Ellipse::with_center(c, style.dome_size(FULL_BUBBLE_DIAMETER - 2))
         .into_styled(flat_style)
         .draw(display)
         .unwrap();
     let crease_style = PrimitiveStyle::with_stroke(BUBBLE_POPPED_RIM_COLOUR, 1);
-    let creases: [(Point, Point); 3] = match var.popped_crease % 4 {
-        0 => [
+    let creases: [(Point, Point); 3] = match style.popped_crease {
+        PoppedCrease::CrossSlash => [
             (Point::new(-16, -7), Point::new(15, 7)),
             (Point::new(-10, 14), Point::new(12, -14)),
             (Point::new(-17, 4), Point::new(3, -16)),
         ],
-        1 => [
+        PoppedCrease::WideX => [
             (Point::new(-14, -14), Point::new(16, 11)),
             (Point::new(-17, 5), Point::new(14, -4)),
             (Point::new(-4, 17), Point::new(8, -16)),
         ],
-        2 => [
+        PoppedCrease::VerticalSplit => [
             (Point::new(-7, -17), Point::new(8, 16)),
             (Point::new(-17, -3), Point::new(16, 4)),
             (Point::new(-12, 12), Point::new(15, -11)),
         ],
-        _ => [
+        PoppedCrease::SkewedStar => [
             (Point::new(-15, 10), Point::new(16, -8)),
             (Point::new(-14, -11), Point::new(11, 15)),
             (Point::new(0, -17), Point::new(-5, 16)),

@@ -1,5 +1,5 @@
 use crate::ui::{DisplayState, HeaderBar, draw, draw_playfield, header_rect};
-use crate::grid::{BubbleVisual, bubble_bounds_rect, playfield_rect};
+use crate::grid::{Bubble, BubbleVisual, bubble_bounds_rect, playfield_rect};
 use crate::config_consts::{
     BATTERY_POLL_INTERVAL, BUTTON_DEBOUNCE_DUR, DISPLAY_MIN_FRAME_INTERVAL, DISPLAY_W,
     SHAKE_COOLDOWN_DUR, SHAKE_POLL_INTERVAL, TILT_HYSTERESIS_LSB, TILT_MAX_STEPS, TILT_STEP_LSB,
@@ -151,20 +151,12 @@ async fn render_frame(
             let tilt_changed = prev_tilt_x != tilt_x || prev_tilt_y != tilt_y;
             let any_popping = bubbles
                 .iter()
-                .any(|b| matches!(b, BubbleVisual::Popping(_)));
+                .any(|b| matches!(b.visual, BubbleVisual::Popping(_)));
             if tilt_changed && !any_popping {
                 display
                     .draw_region(playfield_rect(), |target| {
                         let clip = target.strip_rect();
-                        draw_playfield(
-                            *crop,
-                            bubbles,
-                            *sheet_gen,
-                            *tilt_x,
-                            *tilt_y,
-                            clip,
-                            target,
-                        );
+                        draw_playfield(*crop, bubbles, *tilt_x, *tilt_y, clip, target);
                     })
                     .await;
                 None
@@ -176,7 +168,6 @@ async fn render_frame(
                     *crop,
                     prev_bubbles,
                     bubbles,
-                    *sheet_gen,
                     render_tx,
                     render_ty,
                 )
@@ -203,9 +194,8 @@ async fn render_frame(
 async fn render_changed_bubbles(
     display: &mut Co5300DisplayController<'_>,
     crop: crate::grid::CropOffset,
-    prev_bubbles: &[BubbleVisual; crate::config_consts::MAX_BUBBLES],
-    bubbles: &[BubbleVisual; crate::config_consts::MAX_BUBBLES],
-    sheet_gen: u32,
+    prev_bubbles: &[Bubble; crate::config_consts::MAX_BUBBLES],
+    bubbles: &[Bubble; crate::config_consts::MAX_BUBBLES],
     tilt_x: i8,
     tilt_y: i8,
 ) {
@@ -213,7 +203,7 @@ async fn render_changed_bubbles(
         .iter()
         .zip(bubbles.iter())
         .enumerate()
-        .filter(|&(_, (prev, curr))| prev != curr)
+        .filter(|&(_, (prev, curr))| prev.visual != curr.visual)
         .map(|(i, _)| bubble_bounds_rect(crop, i))
         .fold(None, |acc, bounds| {
             let b_min = bounds.top_left.y;
@@ -237,7 +227,7 @@ async fn render_changed_bubbles(
     display
         .draw_region(band, |target| {
             let clip = target.strip_rect();
-            draw_playfield(crop, bubbles, sheet_gen, tilt_x, tilt_y, clip, target);
+            draw_playfield(crop, bubbles, tilt_x, tilt_y, clip, target);
         })
         .await;
 }

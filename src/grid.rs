@@ -1,5 +1,5 @@
 use crate::config_consts::{
-    BUBBLE_BOUNDS_SIZE, BUBBLE_FILL_VARIANTS, BUBBLE_HIT_SLACK, BUBBLE_PLAYABLE_MARGIN, DISPLAY_H,
+    BUBBLE_BOUNDS_SIZE, BUBBLE_FILL_COLOUR, BUBBLE_HIT_SLACK, BUBBLE_PLAYABLE_MARGIN, DISPLAY_H,
     DISPLAY_W, FULL_BUBBLE_DIAMETER, FULL_CELL_SIZE, FULL_GRID_COLS, FULL_ROW_STEP, HEADER_H,
     MAX_BUBBLES,
 };
@@ -8,6 +8,7 @@ use embedded_graphics::{
     prelude::{Point, Size},
     primitives::Rectangle,
 };
+use esp_hal::rng::Rng;
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug, defmt::Format)]
 pub enum BubbleVisual {
@@ -23,36 +24,115 @@ pub struct CropOffset {
     pub y: i32,
 }
 
-/// Deterministic per-bubble visual variation derived from `(sheet_gen, index)`.
-#[derive(Copy, Clone)]
-pub struct BubbleVariation {
-    pub jitter: Point,
-    pub wobble_w: i32,
-    pub wobble_h: i32,
-    pub fill_colour: Rgb565,
-    pub unpopped_crease: usize,
-    pub popped_crease: usize,
+impl CropOffset {
+    pub fn random(rng: &Rng) -> Self {
+        let span_x = (FULL_CELL_SIZE / 2) as u32;
+        let span_y = (FULL_ROW_STEP / 2) as u32;
+        let ox = (rng.random() % span_x) as i32 * 2;
+        let oy = (rng.random() % span_y) as i32 * 2;
+        Self { x: ox, y: oy }
+    }
 }
 
-impl BubbleVariation {
-    pub fn for_bubble(sheet_gen: u32, index: usize) -> Self {
-        let mut rng = fastrand::Rng::with_seed((sheet_gen as u64) ^ ((index as u64 + 1) << 32));
+#[derive(Copy, Clone, PartialEq, Eq, Debug, defmt::Format)]
+pub enum BubbleTint {
+    Standard,
+    Deep,
+    Light,
+}
+
+impl BubbleTint {
+    pub const ALL: [Self; 3] = [Self::Standard, Self::Deep, Self::Light];
+
+    pub const fn colour(self) -> Rgb565 {
+        match self {
+            Self::Standard => BUBBLE_FILL_COLOUR,
+            Self::Deep => Rgb565::new(5, 24, 23),
+            Self::Light => Rgb565::new(7, 29, 26),
+        }
+    }
+}
+
+#[derive(Copy, Clone, PartialEq, Eq, Debug, defmt::Format)]
+pub enum UnpoppedCrease {
+    DiagonalPair,
+    TopArcBottom,
+    LeftSweep,
+    ThreeCorner,
+    CrossSweep,
+    BottomArcTop,
+}
+
+impl UnpoppedCrease {
+    pub const ALL: [Self; 6] = [
+        Self::DiagonalPair,
+        Self::TopArcBottom,
+        Self::LeftSweep,
+        Self::ThreeCorner,
+        Self::CrossSweep,
+        Self::BottomArcTop,
+    ];
+}
+
+#[derive(Copy, Clone, PartialEq, Eq, Debug, defmt::Format)]
+pub enum PoppedCrease {
+    CrossSlash,
+    WideX,
+    VerticalSplit,
+    SkewedStar,
+}
+
+impl PoppedCrease {
+    pub const ALL: [Self; 4] = [
+        Self::CrossSlash,
+        Self::WideX,
+        Self::VerticalSplit,
+        Self::SkewedStar,
+    ];
+}
+
+#[derive(Copy, Clone, PartialEq, Eq, Debug, defmt::Format)]
+pub struct BubbleStyle {
+    pub jitter_x: i8,
+    pub jitter_y: i8,
+    pub wobble_w: i8,
+    pub wobble_h: i8,
+    pub tint: BubbleTint,
+    pub unpopped_crease: UnpoppedCrease,
+    pub popped_crease: PoppedCrease,
+}
+
+impl BubbleStyle {
+    pub fn random(rng: &Rng) -> Self {
+        let r0 = rng.random();
+        let r1 = rng.random();
         Self {
-            jitter: Point::new(rng.i32(-2..=2), rng.i32(-2..=2)),
-            wobble_w: rng.i32(-5..=4),
-            wobble_h: rng.i32(-5..=4),
-            fill_colour: BUBBLE_FILL_VARIANTS[rng.usize(0..BUBBLE_FILL_VARIANTS.len())],
-            unpopped_crease: rng.usize(0..6),
-            popped_crease: rng.usize(0..4),
+            jitter_x: (r0 % 5) as i8 - 2,
+            jitter_y: ((r0 >> 3) % 5) as i8 - 2,
+            wobble_w: ((r0 >> 6) % 10) as i8 - 5,
+            wobble_h: ((r0 >> 10) % 10) as i8 - 5,
+            tint: BubbleTint::ALL[(r1 as usize) % BubbleTint::ALL.len()],
+            unpopped_crease: UnpoppedCrease::ALL[((r1 >> 4) as usize) % UnpoppedCrease::ALL.len()],
+            popped_crease: PoppedCrease::ALL[((r1 >> 8) as usize) % PoppedCrease::ALL.len()],
         }
     }
 
-    pub fn dome_size(self, base_diameter: u32) -> Size {
+    pub const fn jitter(self) -> Point {
+        Point::new(self.jitter_x as i32, self.jitter_y as i32)
+    }
+
+    pub const fn dome_size(self, base_diameter: u32) -> Size {
         Size::new(
-            (base_diameter as i32 + self.wobble_w) as u32,
-            (base_diameter as i32 + self.wobble_h) as u32,
+            (base_diameter as i32 + self.wobble_w as i32) as u32,
+            (base_diameter as i32 + self.wobble_h as i32) as u32,
         )
     }
+}
+
+#[derive(Copy, Clone, PartialEq, Eq, Debug, defmt::Format)]
+pub struct Bubble {
+    pub visual: BubbleVisual,
+    pub style: BubbleStyle,
 }
 
 pub const fn playfield_rect() -> Rectangle {
