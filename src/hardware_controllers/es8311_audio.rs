@@ -142,7 +142,7 @@ fn write_stereo_frame(out: &mut [u8], frame_idx: usize, sample: i16) {
 /// Crisp bubble pop: rapid downward frequency sweep + short air-burst noise.
 fn synth_pop(pitch_seed: u8, combo: u8, out: &mut [u8], frames: usize) -> usize {
     let mut phase: u32 = 0;
-    let mut noise: u32 = 0xA5A5_1337 ^ ((pitch_seed as u32) << 16);
+    let mut noise = fastrand::Rng::with_seed(0xA5A5_1337 ^ ((pitch_seed as u64) << 16));
     // Start frequency rises with rapid pop combo for a musical cascade.
     let start_step: u32 = 140 + ((pitch_seed as u32 & 0x0F) * 4) + (combo as u32 * 8);
     let end_step: u32 = 36 + (combo as u32 * 3);
@@ -152,11 +152,8 @@ fn synth_pop(pitch_seed: u8, combo: u8, out: &mut [u8], frames: usize) -> usize 
         phase = phase.wrapping_add(step);
         let tone = SINE_LUT[((phase >> 6) & 63) as usize] as i32;
 
-        noise ^= noise << 13;
-        noise ^= noise >> 17;
-        noise ^= noise << 5;
         let click = if i < 120 {
-            ((noise as i16) as i32) * (120 - i as i32) / 240
+            (noise.i16(..) as i32) * (120 - i as i32) / 240
         } else {
             0
         };
@@ -186,13 +183,10 @@ fn synth_chime(out: &mut [u8], frames: usize) -> usize {
 
 /// Soft plastic sheet rustle on reset.
 fn synth_rustle(out: &mut [u8], frames: usize) -> usize {
-    let mut noise: u32 = 0x5A3C_9911;
+    let mut noise = fastrand::Rng::with_seed(0x5A3C_9911);
     let mut prev: i32 = 0;
     for i in 0..frames {
-        noise ^= noise << 13;
-        noise ^= noise >> 17;
-        noise ^= noise << 5;
-        let raw = ((noise as i16) as i32) / 4;
+        let raw = (noise.i16(..) as i32) / 4;
         // High-pass-ish difference for crisp plastic crinkle
         let crisp = raw - prev;
         prev = raw;

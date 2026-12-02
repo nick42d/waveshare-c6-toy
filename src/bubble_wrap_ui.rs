@@ -393,10 +393,8 @@ pub fn draw_playfield<D>(
 }
 
 fn crinkle_seed(sheet_gen: u32, index: usize) -> u32 {
-    let mut s = sheet_gen ^ (index as u32).wrapping_mul(0x9E37_79B9);
-    s ^= s << 13;
-    s ^= s >> 17;
-    s ^ (s << 5)
+    let mut rng = fastrand::Rng::with_seed((sheet_gen as u64) ^ ((index as u64 + 1) << 32));
+    rng.u32(..)
 }
 
 fn draw_bubble_at<D>(

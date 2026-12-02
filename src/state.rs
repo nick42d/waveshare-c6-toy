@@ -74,15 +74,12 @@ impl State {
     }
 
     fn random_crop_from(rng_state: &mut u32) -> CropOffset {
-        let mut x = *rng_state;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        *rng_state = x;
+        let mut rng = fastrand::Rng::with_seed(*rng_state as u64);
         let span_x = (FULL_CELL_SIZE / 2) as u32;
         let span_y = (FULL_ROW_STEP / 2) as u32;
-        let ox = (x % span_x) as i32 * 2;
-        let oy = ((x >> 8) % span_y) as i32 * 2;
+        let ox = rng.u32(0..span_x) as i32 * 2;
+        let oy = rng.u32(0..span_y) as i32 * 2;
+        *rng_state = rng.u32(..);
         CropOffset { x: ox, y: oy }
     }
 

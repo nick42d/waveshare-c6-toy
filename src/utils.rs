@@ -10,12 +10,6 @@ pub struct TimerFuture<T> {
     return_val: Option<T>,
 }
 
-impl<T> TimerFuture<T> {
-    pub fn inspect_t(&self) -> Option<&T> {
-        self.return_val.as_ref()
-    }
-}
-
 /// Helper type representing a future that waits for duration and then returns T
 /// - to allow it to be used in trait return type.
 pub fn timer_future_in<T>(t: T, in_dur: embassy_time::Duration) -> TimerFuture<T> {
