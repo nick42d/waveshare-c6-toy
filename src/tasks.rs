@@ -9,12 +9,12 @@ use crate::config_consts::{
 };
 use crate::hardware_controllers::{
     Axp2101Controller, BatteryInfo, Co5300DisplayController, Cst9220TouchController,
-    Es8311AudioController, Qmi8658ImuController, STAGE_BUF_BYTES, SharedI2cBus, SoundEffect,
-    StripFramebuffer,
+    Es8311AudioController, Qmi8658ImuController, SharedI2cBus, SoundEffect, StripFramebuffer,
 };
 use crate::state::effect::{ButtonEvent, Event, ImuEvent, TouchEvent};
 use crate::{DISPLAY_SIGNAL, MESSAGE_CHANNEL_SIZE};
 use defmt::{info, warn};
+use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Sender;
 use embassy_sync::signal::Signal;
@@ -28,9 +28,8 @@ use esp_hal::spi::master::SpiDma;
 pub async fn display_manager(
     spi: SpiDma<'static, esp_hal::Async>,
     fb: &'static mut StripFramebuffer,
-    stage_buf: &'static mut [u8; STAGE_BUF_BYTES],
 ) {
-    let mut display = Co5300DisplayController::new(spi, fb, stage_buf);
+    let mut display = Co5300DisplayController::new(spi, fb);
     display.init().await;
     info!("AMOLED initialized");
 
@@ -216,20 +215,19 @@ pub async fn touch_manager(
     mut int_pin: Input<'static>,
     tx: Sender<'static, CriticalSectionRawMutex, Event, MESSAGE_CHANNEL_SIZE>,
 ) {
-    let mut touch = Cst9220TouchController::new(rst_pin);
-    touch.reset().await;
-    info!("CST9220 touch initialized");
+    let mut touch = Cst9220TouchController::new(I2cDevice::new(i2c_bus), rst_pin);
+    if let Err(e) = touch.init().await {
+        warn!("CST9220 touch init error: {}", e);
+    } else {
+        info!("CST9220 touch initialized");
+    }
 
     loop {
         int_pin.wait_for_falling_edge().await;
         let mut was_touching = false;
 
         loop {
-            let res = {
-                let mut i2c = i2c_bus.lock().await;
-                touch.read_touches(&mut i2c).await
-            };
-            match res {
+            match touch.read_touches().await {
                 Ok(points) if !points.is_empty() => {
                     was_touching = true;
                     for pt in points {
@@ -371,11 +369,7 @@ pub async fn battery_monitor(
 ) {
     let mut last_sent: Option<BatteryInfo> = None;
     loop {
-        let reading = {
-            let mut i2c = i2c_bus.lock().await;
-            Axp2101Controller::read_battery(&mut i2c).await
-        };
-        match reading {
+        match Axp2101Controller::read_battery(I2cDevice::new(i2c_bus)).await {
             Ok(info) => {
                 if last_sent != Some(info) {
                     last_sent = Some(info);

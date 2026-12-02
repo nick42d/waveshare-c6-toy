@@ -32,6 +32,10 @@ heapless         = "0.9.2"
 pin-project      = "1.1.11"
 effect-lite      = { version = "0.2.0", path = "../effect-lite/effect-lite" }
 fastrand         = { version = "2", default-features = false }
+embassy-embedded-hal = { version = "0.6", features = ["defmt"] }
+embedded-hal-async   = "1.0"
+axp2101-dd           = { version = "0.3", features = ["defmt"] }
+cst92xx          = { version = "0.2", features = ["defmt"] }
 
 critical-section = "1.2.0"
 static_cell      = "2.1.1"

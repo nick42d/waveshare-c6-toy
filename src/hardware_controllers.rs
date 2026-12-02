@@ -5,9 +5,7 @@ use esp_hal::i2c::master::I2c;
 pub type SharedI2cBus = Mutex<CriticalSectionRawMutex, I2c<'static, esp_hal::Async>>;
 
 pub use axp2101::{Axp2101Controller, BatteryInfo};
-pub use co5300_display::{
-    Co5300DisplayController, SPI_DMA_TX_BYTES, STAGE_BUF_BYTES, StripFramebuffer,
-};
+pub use co5300_display::{Co5300DisplayController, SPI_DMA_TX_BYTES, StripFramebuffer};
 pub use cst9220_touch::Cst9220TouchController;
 pub use es8311_audio::{AUDIO_BUF_BYTES, AudioController, Es8311AudioController, SoundEffect};
 pub use qmi8658_imu::Qmi8658ImuController;

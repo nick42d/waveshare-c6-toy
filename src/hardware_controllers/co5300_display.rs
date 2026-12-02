@@ -16,7 +16,6 @@ pub const STRIP_H: usize = 120;
 pub const DISPLAY_W_USIZE: usize = DISPLAY_W as usize;
 pub const STRIP_BYTES: usize = DISPLAY_W_USIZE * STRIP_H * 2;
 pub const SPI_DMA_TX_BYTES: usize = 16_384;
-pub const STAGE_BUF_BYTES: usize = 4096;
 
 pub type StripFramebuffer =
     Framebuffer<Rgb565, RawU16, BigEndian, DISPLAY_W_USIZE, STRIP_H, STRIP_BYTES>;
@@ -102,20 +101,11 @@ impl DrawTarget for StripDrawTarget<'_> {
 pub struct Co5300DisplayController<'a> {
     spi: SpiDma<'a, esp_hal::Async>,
     framebuffer: &'a mut StripFramebuffer,
-    stage_buf: &'a mut [u8; STAGE_BUF_BYTES],
 }
 
 impl<'a> Co5300DisplayController<'a> {
-    pub fn new(
-        spi: SpiDma<'a, esp_hal::Async>,
-        framebuffer: &'a mut StripFramebuffer,
-        stage_buf: &'a mut [u8; STAGE_BUF_BYTES],
-    ) -> Self {
-        Self {
-            spi,
-            framebuffer,
-            stage_buf,
-        }
+    pub fn new(spi: SpiDma<'a, esp_hal::Async>, framebuffer: &'a mut StripFramebuffer) -> Self {
+        Self { spi, framebuffer }
     }
 
     /// Send a 1-line QSPI command + optional parameters to the CO5300.
@@ -153,8 +143,8 @@ impl<'a> Co5300DisplayController<'a> {
         self.draw_region(full, move |target| draw_fn(target)).await;
     }
 
-    /// Render and flush only the specified screen region (2px-aligned for
-    /// CO5300) using async QSPI DMA.
+    /// Render and flush a full-width horizontal band covering `area`
+    /// (2px-aligned for CO5300) using async QSPI DMA.
     pub async fn draw_region(
         &mut self,
         area: Rectangle,
@@ -166,10 +156,7 @@ impl<'a> Co5300DisplayController<'a> {
             return;
         }
 
-        // Align window to even start / odd end coordinates as required by CO5300.
-        let x0 = (clipped.top_left.x as u16) & !1;
-        let x1 = (((clipped.top_left.x + clipped.size.width as i32 - 1) as u16) | 1)
-            .min(DISPLAY_W - 1);
+        // Align vertical window to even start / odd end coordinates for CO5300.
         let y0 = (clipped.top_left.y as u16) & !1;
         let y1 = (((clipped.top_left.y + clipped.size.height as i32 - 1) as u16) | 1)
             .min(DISPLAY_H - 1);
@@ -184,16 +171,14 @@ impl<'a> Co5300DisplayController<'a> {
                 draw_fn(&mut target);
             }
 
-            self.flush_strip_region(x0, strip_top, x1, strip_bot, strip_y)
-                .await;
+            self.flush_strip_band(strip_top, strip_bot, strip_y).await;
             strip_y += STRIP_H as i32;
         }
     }
 
-    async fn flush_strip_region(&mut self, x0: u16, y0: u16, x1: u16, y1: u16, strip_y: i32) {
-        let x0_b = x0.to_be_bytes();
-        let x1_b = x1.to_be_bytes();
-        self.cmd(0x2A, &[x0_b[0], x0_b[1], x1_b[0], x1_b[1]]).await;
+    async fn flush_strip_band(&mut self, y0: u16, y1: u16, strip_y: i32) {
+        let x1_b = (DISPLAY_W - 1).to_be_bytes();
+        self.cmd(0x2A, &[0, 0, x1_b[0], x1_b[1]]).await;
 
         let y0_b = y0.to_be_bytes();
         let y1_b = y1.to_be_bytes();
@@ -201,102 +186,26 @@ impl<'a> Co5300DisplayController<'a> {
 
         let local_y0 = (y0 as i32 - strip_y) as usize;
         let local_y1 = (y1 as i32 - strip_y) as usize;
-
-        if x0 == 0 && x1 == DISPLAY_W - 1 {
-            // Fast path: full-width strip slice directly in DMA-sized chunks.
-            let start = local_y0 * DISPLAY_W_USIZE * 2;
-            let end = (local_y1 + 1) * DISPLAY_W_USIZE * 2;
-            let mut offset = start;
-            let mut first = true;
-            while offset < end {
-                let chunk_end = (offset + SPI_DMA_TX_BYTES).min(end);
-                let ram_cmd: u32 = if first { 0x2C } else { 0x3C };
-                first = false;
-                self.spi
-                    .half_duplex_write_async(
-                        DataMode::Quad,
-                        Command::_8Bit(0x32, DataMode::Single),
-                        Address::_24Bit(ram_cmd << 8, DataMode::Single),
-                        0,
-                        &self.framebuffer.data()[offset..chunk_end],
-                    )
-                    .await
-                    .unwrap();
-                offset = chunk_end;
-            }
-            return;
-        }
-
-        self.flush_subregion_staged(x0, x1, local_y0, local_y1).await;
-    }
-
-    async fn flush_subregion_staged(
-        &mut self,
-        x0: u16,
-        x1: u16,
-        local_y0: usize,
-        local_y1: usize,
-    ) {
-        let mut stage_len = 0usize;
+        let start = local_y0 * DISPLAY_W_USIZE * 2;
+        let end = (local_y1 + 1) * DISPLAY_W_USIZE * 2;
+        let mut offset = start;
         let mut first = true;
-        for local_y in local_y0..=local_y1 {
-            let row_start = (local_y * DISPLAY_W_USIZE + x0 as usize) * 2;
-            let row_end = (local_y * DISPLAY_W_USIZE + x1 as usize + 1) * 2;
-            let row_bytes = row_end - row_start;
-            if stage_len > 0 && stage_len + row_bytes > STAGE_BUF_BYTES {
-                let ram_cmd: u32 = if first { 0x2C } else { 0x3C };
-                first = false;
-                self.spi
-                    .half_duplex_write_async(
-                        DataMode::Quad,
-                        Command::_8Bit(0x32, DataMode::Single),
-                        Address::_24Bit(ram_cmd << 8, DataMode::Single),
-                        0,
-                        &self.stage_buf[..stage_len],
-                    )
-                    .await
-                    .unwrap();
-                stage_len = 0;
-            }
-            let mut cursor = row_start;
-            while cursor < row_end {
-                let take = (STAGE_BUF_BYTES - stage_len).min(row_end - cursor);
-                let fb_data = self.framebuffer.data();
-                self.stage_buf[stage_len..stage_len + take]
-                    .copy_from_slice(&fb_data[cursor..cursor + take]);
-                stage_len += take;
-                cursor += take;
-
-                if stage_len == STAGE_BUF_BYTES {
-                    let ram_cmd: u32 = if first { 0x2C } else { 0x3C };
-                    first = false;
-                    self.spi
-                        .half_duplex_write_async(
-                            DataMode::Quad,
-                            Command::_8Bit(0x32, DataMode::Single),
-                            Address::_24Bit(ram_cmd << 8, DataMode::Single),
-                            0,
-                            &self.stage_buf[..stage_len],
-                        )
-                        .await
-                        .unwrap();
-                    stage_len = 0;
-                }
-            }
-        }
-
-        if stage_len > 0 {
+        while offset < end {
+            let chunk_end = (offset + SPI_DMA_TX_BYTES).min(end);
+            // Copy slice bounds and call write_qspi_pixels without borrowing self twice.
             let ram_cmd: u32 = if first { 0x2C } else { 0x3C };
+            first = false;
             self.spi
                 .half_duplex_write_async(
                     DataMode::Quad,
                     Command::_8Bit(0x32, DataMode::Single),
                     Address::_24Bit(ram_cmd << 8, DataMode::Single),
                     0,
-                    &self.stage_buf[..stage_len],
+                    &self.framebuffer.data()[offset..chunk_end],
                 )
                 .await
                 .unwrap();
+            offset = chunk_end;
         }
     }
 }

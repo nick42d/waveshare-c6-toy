@@ -1,7 +1,7 @@
-use crate::config_consts::{CST9220_ADDR, DISPLAY_H, DISPLAY_W};
-use embassy_time::{Duration, Timer};
+use crate::config_consts::{DISPLAY_H, DISPLAY_W};
+use cst92xx::{CST92xx, Error as CstError};
+use embassy_time::Delay;
 use esp_hal::gpio::Output;
-use esp_hal::i2c::master::{Error as I2cError, I2c};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, defmt::Format)]
 pub struct TouchPoint {
@@ -9,50 +9,35 @@ pub struct TouchPoint {
     pub y: u16,
 }
 
-pub struct Cst9220TouchController<'a> {
-    rst_pin: Output<'a>,
+pub struct Cst9220TouchController<'a, I2C> {
+    driver: CST92xx<I2C, Delay, Output<'a>>,
 }
 
-impl<'a> Cst9220TouchController<'a> {
-    pub fn new(rst_pin: Output<'a>) -> Self {
-        Self { rst_pin }
+impl<'a, I2C> Cst9220TouchController<'a, I2C>
+where
+    I2C: embedded_hal_async::i2c::I2c,
+{
+    pub fn new(i2c: I2C, rst_pin: Output<'a>) -> Self {
+        Self {
+            driver: CST92xx::new(i2c, Delay).with_reset(rst_pin),
+        }
     }
 
-    pub async fn reset(&mut self) {
-        self.rst_pin.set_low();
-        Timer::after(Duration::from_millis(10)).await;
-        self.rst_pin.set_high();
-        Timer::after(Duration::from_millis(50)).await;
+    pub async fn init(&mut self) -> Result<(), CstError<I2C::Error>> {
+        self.driver.init().await
     }
 
-    /// Read up to 5 active touch points from the CST9220 over the shared I2C bus.
+    /// Read up to 5 active touch points from the CST9220 via `cst92xx`.
     pub async fn read_touches(
         &mut self,
-        i2c: &mut I2c<'_, esp_hal::Async>,
-    ) -> Result<heapless::Vec<TouchPoint, 5>, I2cError> {
-        let mut buf = [0u8; 28];
-        i2c.write_read_async(CST9220_ADDR, &[0xD0, 0x00], &mut buf)
-            .await?;
-        // Acknowledge report so CST9220 clears its buffer for the next frame.
-        i2c.write_async(CST9220_ADDR, &[0xD0, 0x00, 0xAB]).await?;
-
-        let mut points = heapless::Vec::new();
-        if buf[6] != 0xAB {
-            return Ok(points);
-        }
-
-        let finger_num = (buf[5] & 0x7F).min(5) as usize;
-        for i in 0..finger_num {
-            let offset = if i == 0 { 0 } else { i * 5 + 2 };
-            let status = buf[offset] & 0x0F;
-            if status == 0x06 {
-                let x = ((buf[offset + 1] as u16) << 4) | ((buf[offset + 3] as u16) >> 4);
-                let y = ((buf[offset + 2] as u16) << 4) | ((buf[offset + 3] as u16) & 0x0F);
-                if x < DISPLAY_W && y < DISPLAY_H {
-                    let _ = points.push(TouchPoint { x, y });
-                }
-            }
-        }
+    ) -> Result<heapless::Vec<TouchPoint, 5>, CstError<I2C::Error>> {
+        let raw = self.driver.touches().await?;
+        let points = raw
+            .into_iter()
+            .flatten()
+            .filter(|pt| pt.x < DISPLAY_W && pt.y < DISPLAY_H)
+            .map(|pt| TouchPoint { x: pt.x, y: pt.y })
+            .collect();
         Ok(points)
     }
 }

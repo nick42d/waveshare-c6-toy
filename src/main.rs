@@ -14,7 +14,7 @@ use crate::config_consts::{
 };
 use crate::hardware_controllers::{
     AUDIO_BUF_BYTES, AudioController, Axp2101Controller, Es8311AudioController, SPI_DMA_TX_BYTES,
-    STAGE_BUF_BYTES, SharedI2cBus, SoundEffect, StripFramebuffer,
+    SharedI2cBus, SoundEffect, StripFramebuffer,
 };
 use crate::round_robin_select::{PollFirst2, unbiased_select_slice};
 use crate::state::effect::{Event, TimerEvent};
@@ -58,7 +58,6 @@ const MESSAGE_CHANNEL_SIZE: usize = 32;
 const MAX_EFFECTS: usize = 32;
 
 static STRIP_FB: StaticCell<StripFramebuffer> = StaticCell::new();
-static STAGE_BUF: StaticCell<[u8; STAGE_BUF_BYTES]> = StaticCell::new();
 static I2C_BUS: StaticCell<SharedI2cBus> = StaticCell::new();
 static MESSAGE_CHANNEL: Channel<CriticalSectionRawMutex, Event, MESSAGE_CHANNEL_SIZE> =
     Channel::new();
@@ -155,8 +154,7 @@ async fn main(spawner: Spawner) -> ! {
 
     let audio_controller = AudioController;
     let fb = STRIP_FB.init(StripFramebuffer::new());
-    let stage_buf = STAGE_BUF.init([0u8; STAGE_BUF_BYTES]);
-    spawner.spawn(display_manager(spi, fb, stage_buf).unwrap());
+    spawner.spawn(display_manager(spi, fb).unwrap());
     spawner.spawn(touch_manager(i2c_bus, tp_rst, tp_int, MESSAGE_CHANNEL.sender()).unwrap());
     spawner.spawn(
         audio_manager(i2s_tx, audio_tx_buf, audio_controller.get_signal()).unwrap(),
