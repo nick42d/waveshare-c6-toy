@@ -1,11 +1,14 @@
 use crate::config_consts::{
     BACKGROUND_COLOUR, BATTERY_BOLT_COLOUR, BATTERY_LOW_COLOUR, BATTERY_OK_COLOUR,
-    BUBBLE_CORE_COLOUR, BUBBLE_FILL_COLOUR, BUBBLE_HIGHLIGHT_COLOUR, BUBBLE_POPPED_FILL_COLOUR,
+    BUBBLE_CORE_COLOUR, BUBBLE_HIGHLIGHT_COLOUR, BUBBLE_POPPED_FILL_COLOUR,
     BUBBLE_POPPED_RIM_COLOUR, BUBBLE_POPPING_FLASH_COLOUR, BUBBLE_POPPING_RING_COLOUR,
     BUBBLE_POPPING_SPARK_COLOUR, BUBBLE_RIM_COLOUR, BUBBLE_SHADOW_COLOUR, CELEBRATION_TEXT_COLOUR,
-    CONFETTI_COLOURS, DISPLAY_H, DISPLAY_W, FULL_BUBBLE_DIAMETER, FULL_CELL_SIZE, FULL_GRID_COLS,
-    FULL_ROW_STEP, HEADER_ACCENT_COLOUR, HEADER_BG_COLOUR, HEADER_H, HEADER_TEXT_COLOUR,
-    MAX_BUBBLES, SHEET_BG_COLOUR, SPEAKER_OFF_COLOUR, SPEAKER_ON_COLOUR,
+    CONFETTI_COLOURS, DISPLAY_W, FULL_BUBBLE_DIAMETER, FULL_CELL_SIZE, HEADER_ACCENT_COLOUR,
+    HEADER_BG_COLOUR, HEADER_H, HEADER_TEXT_COLOUR, MAX_BUBBLES, SHEET_BG_COLOUR,
+    SPEAKER_OFF_COLOUR, SPEAKER_ON_COLOUR,
+};
+use crate::grid::{
+    BubbleVariation, BubbleVisual, CropOffset, bubble_bounds_rect, bubble_center, playfield_rect,
 };
 use crate::hardware_controllers::BatteryInfo;
 use core::fmt::Write;
@@ -19,20 +22,6 @@ use embedded_graphics::{
     },
     text::{Alignment, Text},
 };
-
-#[derive(Copy, Clone, PartialEq, Eq, Debug, defmt::Format)]
-pub enum BubbleVisual {
-    Unpopped,
-    Popping(u8),
-    Popped,
-    Inflating(u8),
-}
-
-#[derive(Copy, Clone, PartialEq, Eq, Debug, defmt::Format)]
-pub struct CropOffset {
-    pub x: i32,
-    pub y: i32,
-}
 
 #[derive(Clone, PartialEq, Eq, defmt::Format)]
 pub enum DisplayState {
@@ -59,58 +48,6 @@ pub enum DisplayState {
 
 pub const fn header_rect() -> Rectangle {
     Rectangle::new(Point::zero(), Size::new(DISPLAY_W as u32, HEADER_H))
-}
-
-pub const fn playfield_rect() -> Rectangle {
-    Rectangle::new(
-        Point::new(0, HEADER_H as i32),
-        Size::new(DISPLAY_W as u32, DISPLAY_H as u32 - HEADER_H),
-    )
-}
-
-pub const fn bubble_center(crop: CropOffset, index: usize) -> Point {
-    let row = (index / FULL_GRID_COLS) as i32;
-    let col = (index % FULL_GRID_COLS) as i32;
-    let stagger_x = if row % 2 == 1 { FULL_CELL_SIZE / 2 } else { 0 };
-    let cx = crop.x - FULL_CELL_SIZE + col * FULL_CELL_SIZE - stagger_x + FULL_CELL_SIZE / 2;
-    let cy = HEADER_H as i32 + crop.y - FULL_ROW_STEP + row * FULL_ROW_STEP;
-    Point::new(cx, cy)
-}
-
-pub const fn bubble_bounds_rect(crop: CropOffset, index: usize) -> Rectangle {
-    Rectangle::with_center(bubble_center(crop, index), Size::new(84, 84))
-}
-
-pub const fn is_bubble_playable(crop: CropOffset, index: usize) -> bool {
-    let c = bubble_center(crop, index);
-    c.x >= 4
-        && c.x <= DISPLAY_W as i32 - 4
-        && c.y >= HEADER_H as i32 + 4
-        && c.y <= DISPLAY_H as i32 - 4
-}
-
-pub fn hit_test_bubble(crop: CropOffset, x: u16, y: u16) -> Option<usize> {
-    let x = x as i32;
-    let y = y as i32;
-    if y < HEADER_H as i32 {
-        return None;
-    }
-    let hit_radius = (FULL_BUBBLE_DIAMETER as i32 / 2) + 4;
-    let max_dist_sq = hit_radius * hit_radius;
-    let mut best: Option<(usize, i32)> = None;
-    for i in 0..MAX_BUBBLES {
-        if !is_bubble_playable(crop, i) {
-            continue;
-        }
-        let c = bubble_center(crop, i);
-        let dx = x - c.x;
-        let dy = y - c.y;
-        let dist_sq = dx * dx + dy * dy;
-        if dist_sq <= max_dist_sq && best.is_none_or(|(_, best_d)| dist_sq < best_d) {
-            best = Some((i, dist_sq));
-        }
-    }
-    best.map(|(i, _)| i)
 }
 
 fn rects_overlap(a: Rectangle, b: Rectangle) -> bool {
@@ -382,7 +319,7 @@ pub fn draw_playfield<D>(
         if rects_overlap(bubble_bounds_rect(crop, i), pf_clip) {
             draw_bubble_at(
                 bubble_center(crop, i),
-                crinkle_seed(sheet_gen, i),
+                BubbleVariation::for_bubble(sheet_gen, i),
                 *visual,
                 tilt_x,
                 tilt_y,
@@ -392,14 +329,9 @@ pub fn draw_playfield<D>(
     }
 }
 
-fn crinkle_seed(sheet_gen: u32, index: usize) -> u32 {
-    let mut rng = fastrand::Rng::with_seed((sheet_gen as u64) ^ ((index as u64 + 1) << 32));
-    rng.u32(..)
-}
-
 fn draw_bubble_at<D>(
     center: Point,
-    seed: u32,
+    var: BubbleVariation,
     visual: BubbleVisual,
     tilt_x: i8,
     tilt_y: i8,
@@ -409,9 +341,9 @@ fn draw_bubble_at<D>(
     D::Error: core::fmt::Debug,
 {
     match visual {
-        BubbleVisual::Unpopped => draw_bubble_unpopped(center, seed, tilt_x, tilt_y, display),
-        BubbleVisual::Popping(step) => draw_bubble_popping(center, seed, step, display),
-        BubbleVisual::Popped => draw_bubble_popped(center, seed, display),
+        BubbleVisual::Unpopped => draw_bubble_unpopped(center, var, tilt_x, tilt_y, display),
+        BubbleVisual::Popping(step) => draw_bubble_popping(center, var, step, display),
+        BubbleVisual::Popped => draw_bubble_popped(center, var, display),
         BubbleVisual::Inflating(step) => draw_bubble_inflating(center, step, display),
     }
 }
@@ -424,7 +356,7 @@ where
     match step {
         0 => {
             let style = PrimitiveStyleBuilder::new()
-                .fill_color(BUBBLE_FILL_COLOUR)
+                .fill_color(crate::config_consts::BUBBLE_FILL_COLOUR)
                 .stroke_color(BUBBLE_RIM_COLOUR)
                 .stroke_width(1)
                 .build();
@@ -435,7 +367,7 @@ where
         }
         1 => {
             let style = PrimitiveStyleBuilder::new()
-                .fill_color(BUBBLE_FILL_COLOUR)
+                .fill_color(crate::config_consts::BUBBLE_FILL_COLOUR)
                 .stroke_color(BUBBLE_RIM_COLOUR)
                 .stroke_width(2)
                 .build();
@@ -468,7 +400,7 @@ where
 
 fn draw_bubble_unpopped<D>(
     center: Point,
-    seed: u32,
+    var: BubbleVariation,
     tilt_x: i8,
     tilt_y: i8,
     display: &mut D,
@@ -478,20 +410,8 @@ fn draw_bubble_unpopped<D>(
 {
     let tx = tilt_x as i32;
     let ty = tilt_y as i32;
-    let dw = ((seed % 10) as i32) - 5; // -5..=4 px crinkle wobble
-    let dh = (((seed >> 4) % 10) as i32) - 5;
-    let jx = (((seed >> 12) % 5) as i32) - 2;
-    let jy = (((seed >> 16) % 5) as i32) - 2;
-    let c = center + Point::new(jx, jy);
-    let dome_size = Size::new(
-        (FULL_BUBBLE_DIAMETER as i32 + dw) as u32,
-        (FULL_BUBBLE_DIAMETER as i32 + dh) as u32,
-    );
-    let fill_colour = match (seed >> 19) % 3 {
-        0 => BUBBLE_FILL_COLOUR,
-        1 => Rgb565::new(5, 24, 23),
-        _ => Rgb565::new(7, 29, 26),
-    };
+    let c = center + var.jitter;
+    let dome_size = var.dome_size(FULL_BUBBLE_DIAMETER);
 
     // Soft drop shadow shifts opposite the light source
     Ellipse::with_center(c + Point::new(2 - tx, 3 - ty), dome_size)
@@ -500,7 +420,7 @@ fn draw_bubble_unpopped<D>(
         .unwrap();
     // Translucent outer rim + crinkly dome fill
     let dome_style = PrimitiveStyleBuilder::new()
-        .fill_color(fill_colour)
+        .fill_color(var.fill_colour)
         .stroke_color(BUBBLE_RIM_COLOUR)
         .stroke_width(2)
         .build();
@@ -517,7 +437,7 @@ fn draw_bubble_unpopped<D>(
     .draw(display)
     .unwrap();
     // Crisp plastic fold creases across the dome interior
-    draw_unpopped_creases(c, seed, display);
+    draw_unpopped_creases(c, var.unpopped_crease, display);
     // Specular sunlight highlight (fast integer Circle)
     let spec_center = c + Point::new(-4 + tx * 2, -4 + ty * 2);
     Circle::with_center(spec_center, 11)
@@ -531,14 +451,14 @@ fn draw_bubble_unpopped<D>(
         .unwrap();
 }
 
-fn draw_unpopped_creases<D>(center: Point, seed: u32, display: &mut D)
+fn draw_unpopped_creases<D>(center: Point, variant: usize, display: &mut D)
 where
     D: DrawTarget<Color = Rgb565>,
     D::Error: core::fmt::Debug,
 {
     let hi_style = PrimitiveStyle::with_stroke(BUBBLE_POPPING_FLASH_COLOUR, 1);
     let sh_style = PrimitiveStyle::with_stroke(BUBBLE_SHADOW_COLOUR, 1);
-    let creases: &[(Point, Point)] = match (seed >> 8) % 6 {
+    let creases: &[(Point, Point)] = match variant % 6 {
         0 => &[
             (Point::new(-16, 4), Point::new(-5, 16)),
             (Point::new(5, -17), Point::new(17, -6)),
@@ -580,14 +500,12 @@ where
     }
 }
 
-fn draw_bubble_popping<D>(center: Point, seed: u32, step: u8, display: &mut D)
+fn draw_bubble_popping<D>(center: Point, var: BubbleVariation, step: u8, display: &mut D)
 where
     D: DrawTarget<Color = Rgb565>,
     D::Error: core::fmt::Debug,
 {
-    let jx = (((seed >> 12) % 5) as i32) - 2;
-    let jy = (((seed >> 16) % 5) as i32) - 2;
-    let c = center + Point::new(jx, jy);
+    let c = center + var.jitter;
     match step {
         0 => {
             // Rupture flash: swollen bubble + bright core flash
@@ -627,11 +545,11 @@ where
                 .into_styled(PrimitiveStyle::with_stroke(BUBBLE_RIM_COLOUR, 2))
                 .draw(display)
                 .unwrap();
-            draw_bubble_popped(center, seed, display);
+            draw_bubble_popped(center, var, display);
         }
         _ => {
             // Settle: final crinkle with subtle outer ripple
-            draw_bubble_popped(center, seed, display);
+            draw_bubble_popped(center, var, display);
             Circle::with_center(c, FULL_BUBBLE_DIAMETER - 2)
                 .into_styled(PrimitiveStyle::with_stroke(BUBBLE_POPPED_RIM_COLOUR, 1))
                 .draw(display)
@@ -671,31 +589,23 @@ where
     }
 }
 
-fn draw_bubble_popped<D>(center: Point, seed: u32, display: &mut D)
+fn draw_bubble_popped<D>(center: Point, var: BubbleVariation, display: &mut D)
 where
     D: DrawTarget<Color = Rgb565>,
     D::Error: core::fmt::Debug,
 {
-    let flat_d = FULL_BUBBLE_DIAMETER - 2;
-    let dw = ((seed % 10) as i32) - 5;
-    let dh = (((seed >> 4) % 10) as i32) - 5;
-    let jx = (((seed >> 12) % 5) as i32) - 2;
-    let jy = (((seed >> 16) % 5) as i32) - 2;
-    let c = center + Point::new(jx, jy);
+    let c = center + var.jitter;
     let flat_style = PrimitiveStyleBuilder::new()
         .fill_color(BUBBLE_POPPED_FILL_COLOUR)
         .stroke_color(BUBBLE_POPPED_RIM_COLOUR)
         .stroke_width(1)
         .build();
-    Ellipse::with_center(
-        c,
-        Size::new((flat_d as i32 + dw) as u32, (flat_d as i32 + dh) as u32),
-    )
-    .into_styled(flat_style)
-    .draw(display)
-    .unwrap();
+    Ellipse::with_center(c, var.dome_size(FULL_BUBBLE_DIAMETER - 2))
+        .into_styled(flat_style)
+        .draw(display)
+        .unwrap();
     let crease_style = PrimitiveStyle::with_stroke(BUBBLE_POPPED_RIM_COLOUR, 1);
-    let creases: [(Point, Point); 3] = match (seed >> 10) & 3 {
+    let creases: [(Point, Point); 3] = match var.popped_crease % 4 {
         0 => [
             (Point::new(-16, -7), Point::new(15, 7)),
             (Point::new(-10, 14), Point::new(12, -14)),

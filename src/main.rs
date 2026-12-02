@@ -48,6 +48,7 @@ use static_cell::StaticCell;
 
 mod bubble_wrap_ui;
 mod config_consts;
+mod grid;
 mod hardware_controllers;
 mod round_robin_select;
 mod state;

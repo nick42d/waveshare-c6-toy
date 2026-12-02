@@ -24,6 +24,9 @@ pub const MAX_BUBBLES: usize = FULL_GRID_COLS * FULL_GRID_ROWS;
 pub const FULL_CELL_SIZE: i32 = 66;
 pub const FULL_ROW_STEP: i32 = 58;
 pub const FULL_BUBBLE_DIAMETER: u32 = 56;
+pub const BUBBLE_BOUNDS_SIZE: u32 = 84;
+pub const BUBBLE_PLAYABLE_MARGIN: i32 = 4;
+pub const BUBBLE_HIT_SLACK: i32 = 4;
 pub const HEADER_H: u32 = 64;
 
 // Timing, IMU, and brightness
@@ -57,6 +60,11 @@ pub const BATTERY_BOLT_COLOUR: Rgb565 = Rgb565::CSS_GOLD;
 pub const SPEAKER_ON_COLOUR: Rgb565 = Rgb565::CSS_AQUAMARINE;
 pub const SPEAKER_OFF_COLOUR: Rgb565 = Rgb565::CSS_TOMATO;
 pub const BUBBLE_FILL_COLOUR: Rgb565 = Rgb565::new(6, 26, 24);
+pub const BUBBLE_FILL_VARIANTS: [Rgb565; 3] = [
+    BUBBLE_FILL_COLOUR,
+    Rgb565::new(5, 24, 23),
+    Rgb565::new(7, 29, 26),
+];
 pub const BUBBLE_CORE_COLOUR: Rgb565 = Rgb565::new(9, 34, 30);
 pub const BUBBLE_RIM_COLOUR: Rgb565 = Rgb565::CSS_CYAN;
 pub const BUBBLE_SHADOW_COLOUR: Rgb565 = Rgb565::new(2, 8, 8);

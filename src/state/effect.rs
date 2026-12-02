@@ -1,7 +1,7 @@
 use crate::{
     PlaySound, StartTimerEffect,
-    bubble_wrap_ui::{BubbleVisual, hit_test_bubble},
     config_consts::{COMBO_WINDOW, MAX_COMBO, POP_ANIM_STEP_DUR, POP_ANIM_STEPS},
+    grid::{BubbleVisual, hit_test_bubble},
     hardware_controllers::{BatteryInfo, SoundEffect},
     state::{ActivePop, ScreenShown, State},
 };

@@ -1,7 +1,8 @@
 use crate::{
     DISPLAY_SIGNAL,
-    bubble_wrap_ui::{BubbleVisual, CropOffset, DisplayState, is_bubble_playable},
+    bubble_wrap_ui::DisplayState,
     config_consts::{FULL_CELL_SIZE, FULL_GRID_COLS, FULL_GRID_ROWS, FULL_ROW_STEP, MAX_BUBBLES},
+    grid::{BubbleVisual, CropOffset, is_bubble_playable},
     hardware_controllers::BatteryInfo,
 };
 use embassy_time::Instant;

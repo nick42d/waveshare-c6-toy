@@ -1,7 +1,5 @@
-use crate::bubble_wrap_ui::{
-    BubbleVisual, DisplayState, bubble_bounds_rect, draw, draw_header, draw_playfield,
-    header_rect, playfield_rect,
-};
+use crate::bubble_wrap_ui::{DisplayState, draw, draw_header, draw_playfield, header_rect};
+use crate::grid::{BubbleVisual, bubble_bounds_rect, playfield_rect};
 use crate::config_consts::{
     BATTERY_POLL_INTERVAL, BUTTON_DEBOUNCE_DUR, DISPLAY_MIN_FRAME_INTERVAL, DISPLAY_W,
     SHAKE_COOLDOWN_DUR, SHAKE_POLL_INTERVAL, TILT_HYSTERESIS_LSB, TILT_STEP_LSB,
@@ -172,7 +170,7 @@ async fn render_frame(
 
 async fn render_changed_bubbles(
     display: &mut Co5300DisplayController<'_>,
-    crop: crate::bubble_wrap_ui::CropOffset,
+    crop: crate::grid::CropOffset,
     prev_bubbles: &[BubbleVisual; crate::config_consts::MAX_BUBBLES],
     bubbles: &[BubbleVisual; crate::config_consts::MAX_BUBBLES],
     sheet_gen: u32,
