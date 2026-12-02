@@ -5,7 +5,7 @@ use embedded_graphics::{
 };
 use esp_hal::peripherals::{
     DMA_CH0, DMA_CH1, FLASH, FROM_CPU_INTR0, GPIO0, GPIO1, GPIO2, GPIO3, GPIO4, GPIO5, GPIO7,
-    GPIO8, GPIO9, GPIO10, GPIO11, GPIO15, GPIO19, GPIO20, GPIO22, GPIO23, I2C0, I2S0, RNG, SPI2,
+    GPIO8, GPIO9, GPIO10, GPIO11, GPIO15, GPIO19, GPIO20, GPIO22, GPIO23, I2C0, I2S0, SPI2,
     TIMG0,
 };
 
@@ -34,7 +34,9 @@ pub const HEADER_H: u32 = 64;
 // Timing, IMU, and brightness
 pub const POP_ANIM_STEPS: u8 = 5;
 pub const POP_ANIM_STEP_DUR: Duration = Duration::from_millis(75);
-pub const RESET_WAVE_STEP_DUR: Duration = Duration::from_millis(45);
+pub const INFLATE_SCALES_PCT: &[u32] = &[40, 60, 78, 93, 104, 101];
+pub const INFLATE_ANIM_STEPS: u8 = INFLATE_SCALES_PCT.len() as u8;
+pub const RESET_WAVE_STEP_DUR: Duration = Duration::from_millis(33);
 pub const COMBO_WINDOW: Duration = Duration::from_millis(450);
 pub const MAX_COMBO: u8 = 12;
 pub const BATTERY_LOW_THRESHOLD_PCT: u8 = 20;
@@ -93,7 +95,6 @@ pub struct WaveshareC6Peripherals {
     pub i2s0: I2S0<'static>,
     pub dma_ch0: DMA_CH0<'static>,
     pub dma_ch1: DMA_CH1<'static>,
-    pub rng: RNG<'static>,
     pub flash: FLASH<'static>,
 
     pub lcd_sck_pin: GPIO0<'static>,
@@ -127,7 +128,6 @@ pub const fn assign_peripherals(
         i2s0: peripherals.I2S0,
         dma_ch0: peripherals.DMA_CH0,
         dma_ch1: peripherals.DMA_CH1,
-        rng: peripherals.RNG,
         flash: peripherals.FLASH,
         lcd_sck_pin: peripherals.GPIO0,
         lcd_sio0_pin: peripherals.GPIO1,

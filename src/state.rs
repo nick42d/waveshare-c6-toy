@@ -1,7 +1,8 @@
 use crate::{
     ui::DisplayState,
     config_consts::{
-        COMBO_WINDOW, FULL_GRID_COLS, FULL_GRID_ROWS, MAX_ACTIVE_POPS, MAX_BUBBLES, MAX_COMBO,
+        COMBO_WINDOW, FULL_GRID_COLS, FULL_GRID_ROWS, INFLATE_ANIM_STEPS, MAX_ACTIVE_POPS,
+        MAX_BUBBLES, MAX_COMBO,
     },
     grid::{Bubble, BubbleStyle, BubbleVisual, CropOffset, is_bubble_playable},
     hardware_controllers::{AudioSettings, BatteryInfo, VolumeLevel},
@@ -167,8 +168,9 @@ impl State {
     pub fn advance_reset_wave(&mut self) -> bool {
         for b in self.bubbles.iter_mut() {
             b.visual = match b.visual {
-                BubbleVisual::Inflating(0) => BubbleVisual::Inflating(1),
-                BubbleVisual::Inflating(1) => BubbleVisual::Inflating(2),
+                BubbleVisual::Inflating(step) if step + 1 < INFLATE_ANIM_STEPS => {
+                    BubbleVisual::Inflating(step + 1)
+                }
                 BubbleVisual::Inflating(_) => BubbleVisual::Unpopped,
                 other => other,
             };

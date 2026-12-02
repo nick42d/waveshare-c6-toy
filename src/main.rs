@@ -181,7 +181,6 @@ async fn main(spawner: Spawner) -> ! {
 
     info!("Tasks spawned");
 
-    let _rng_periph = peripherals.rng;
     let rng = Rng::new();
 
     let mut state = State::new(
