@@ -7,7 +7,7 @@ use esp_hal::dma::DmaTxBuf;
 use esp_hal::i2c::master::I2c;
 use esp_hal::i2s::master::I2sTx;
 
-pub const AUDIO_BUF_BYTES: usize = 8192;
+pub const AUDIO_BUF_BYTES: usize = 49_152;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, defmt::Format)]
 pub enum VolumeLevel {
@@ -131,66 +131,30 @@ impl<'a> Es8311AudioController<'a> {
 
     /// Synthesize and stream a sound effect over I2S DMA.
     pub async fn play(&mut self, effect: SoundEffect) {
-        let (Some(mut i2s_tx), Some(mut tx_buf)) = (self.i2s_tx.take(), self.tx_buf.take()) else {
+        let (Some(i2s_tx), Some(mut tx_buf)) = (self.i2s_tx.take(), self.tx_buf.take()) else {
             return;
         };
 
-        let mut balloon = match effect {
-            SoundEffect::SheetReset => {
-                let chunk_frames = tx_buf.as_mut_slice().len() / 4;
-                Some(BalloonSynth::new(chunk_frames * BALLOON_INFLATE_CHUNKS))
-            }
-            _ => None,
-        };
-        let mut chunks_left = if balloon.is_some() {
-            BALLOON_INFLATE_CHUNKS
-        } else {
-            1
-        };
+        let byte_len = synthesize_pcm(effect, tx_buf.as_mut_slice());
+        tx_buf.set_length(byte_len);
 
-        while chunks_left > 0 {
-            chunks_left -= 1;
-            let slice = tx_buf.as_mut_slice();
-            let frames = match (&mut balloon, effect) {
-                (Some(synth), _) => synth.fill_chunk(slice),
-                (None, SoundEffect::Pop { pitch_seed, combo }) => {
-                    synth_pop(pitch_seed, combo, slice, (slice.len() / 4).min(800))
+        match i2s_tx.write(tx_buf) {
+            Ok(transfer) => {
+                while !transfer.is_done() {
+                    Timer::after(Duration::from_millis(5)).await;
                 }
-                (None, _) => synth_chime(slice, (slice.len() / 4).min(2048)),
-            };
-            let ok;
-            (i2s_tx, tx_buf, ok) = stream_chunk(i2s_tx, tx_buf, frames * 4).await;
-            if !ok {
-                break;
+                let (res, returned_tx, returned_buf) = transfer.wait();
+                if let Err(e) = res {
+                    warn!("I2S DMA transfer error: {}", e);
+                }
+                self.i2s_tx = Some(returned_tx);
+                self.tx_buf = Some(returned_buf);
             }
-        }
-
-        self.i2s_tx = Some(i2s_tx);
-        self.tx_buf = Some(tx_buf);
-    }
-}
-
-async fn stream_chunk(
-    i2s_tx: I2sTx<'_, esp_hal::Blocking>,
-    mut tx_buf: DmaTxBuf,
-    byte_len: usize,
-) -> (I2sTx<'_, esp_hal::Blocking>, DmaTxBuf, bool) {
-    tx_buf.set_length(byte_len);
-    match i2s_tx.write(tx_buf) {
-        Ok(transfer) => {
-            while !transfer.is_done() {
-                Timer::after(Duration::from_millis(5)).await;
+            Err((err, returned_tx, returned_buf)) => {
+                warn!("I2S write start error: {}", err);
+                self.i2s_tx = Some(returned_tx);
+                self.tx_buf = Some(returned_buf);
             }
-            let (res, returned_tx, returned_buf) = transfer.wait();
-            if let Err(e) = res {
-                warn!("I2S DMA transfer error: {}", e);
-                return (returned_tx, returned_buf, false);
-            }
-            (returned_tx, returned_buf, true)
-        }
-        Err((err, returned_tx, returned_buf)) => {
-            warn!("I2S write start error: {}", err);
-            (returned_tx, returned_buf, false)
         }
     }
 }
@@ -204,7 +168,17 @@ const SINE_LUT: [i16; 64] = [
     -28898, -27245, -25329, -23170, -20787, -18204, -15446, -12539, -9511, -6392, -3211,
 ];
 
-const BALLOON_INFLATE_CHUNKS: usize = 6;
+fn synthesize_pcm(effect: SoundEffect, out: &mut [u8]) -> usize {
+    let max_frames = out.len() / 4;
+    let frames = match effect {
+        SoundEffect::Pop { pitch_seed, combo } => {
+            synth_pop(pitch_seed, combo, out, max_frames.min(800))
+        }
+        SoundEffect::AllPopped => synth_chime(out, max_frames.min(2048)),
+        SoundEffect::SheetReset => synth_balloon_inflate(out, max_frames.min(12_288)),
+    };
+    frames * 4
+}
 
 #[inline]
 fn write_stereo_frame(out: &mut [u8], frame_idx: usize, sample: i16) {
@@ -258,60 +232,40 @@ fn synth_chime(out: &mut [u8], frames: usize) -> usize {
     frames
 }
 
-/// Streaming balloon-inflation synthesizer: band-passed breathy airflow +
-/// rising rubbery resonance tone across the reset wave.
-struct BalloonSynth {
-    noise: fastrand::Rng,
-    lp_fast: i32,
-    lp_slow: i32,
-    phase: u32,
-    frame: usize,
-    total_frames: usize,
-}
+/// Balloon inflation sound: band-passed breathy airflow + rising rubbery
+/// resonance tone across the reset wave.
+fn synth_balloon_inflate(out: &mut [u8], frames: usize) -> usize {
+    const FADE_IN_FRAMES: usize = 1920; // 120 ms at 16 kHz
+    const FADE_OUT_FRAMES: usize = 2400; // 150 ms at 16 kHz
+    let mut noise = fastrand::Rng::with_seed(0x5A3C_9911);
+    let mut lp_fast: i32 = 0;
+    let mut lp_slow: i32 = 0;
+    let mut phase: u32 = 0;
+    let total = frames.max(1);
 
-impl BalloonSynth {
-    fn new(total_frames: usize) -> Self {
-        Self {
-            noise: fastrand::Rng::with_seed(0x5A3C_9911),
-            lp_fast: 0,
-            lp_slow: 0,
-            phase: 0,
-            frame: 0,
-            total_frames: total_frames.max(1),
-        }
+    for i in 0..frames {
+        let raw = (noise.i16(..) as i32) / 3;
+        lp_fast += (raw - lp_fast) / 4;
+        lp_slow += (raw - lp_slow) / 16;
+        let breath = lp_fast - lp_slow;
+
+        // Rising rubbery tone: ~155 Hz (step 40) -> ~450 Hz (step 115)
+        let step = 40 + ((i as u32 * 75) / total as u32);
+        phase = phase.wrapping_add(step);
+        let tone = SINE_LUT[((phase >> 6) & 63) as usize] as i32;
+
+        let env = if i < FADE_IN_FRAMES {
+            i as i32 * 256 / FADE_IN_FRAMES as i32
+        } else if i + FADE_OUT_FRAMES >= total {
+            let rem = total.saturating_sub(i + 1);
+            rem as i32 * 256 / FADE_OUT_FRAMES as i32
+        } else {
+            256
+        };
+
+        let mixed = (breath * 3 / 4) + (tone / 5);
+        let sample = (mixed * env) / 256;
+        write_stereo_frame(out, i, sample.clamp(-32767, 32767) as i16);
     }
-
-    fn fill_chunk(&mut self, out: &mut [u8]) -> usize {
-        const FADE_IN_FRAMES: usize = 1920; // 120 ms at 16 kHz
-        const FADE_OUT_FRAMES: usize = 2400; // 150 ms at 16 kHz
-        let frames = out.len() / 4;
-        for i in 0..frames {
-            let idx = self.frame;
-            self.frame += 1;
-
-            let raw = (self.noise.i16(..) as i32) / 3;
-            self.lp_fast += (raw - self.lp_fast) / 4;
-            self.lp_slow += (raw - self.lp_slow) / 16;
-            let breath = self.lp_fast - self.lp_slow;
-
-            // Rising rubbery tone: ~155 Hz (step 40) -> ~450 Hz (step 115)
-            let step = 40 + ((idx as u32 * 75) / self.total_frames as u32);
-            self.phase = self.phase.wrapping_add(step);
-            let tone = SINE_LUT[((self.phase >> 6) & 63) as usize] as i32;
-
-            let env = if idx < FADE_IN_FRAMES {
-                idx as i32 * 256 / FADE_IN_FRAMES as i32
-            } else if idx + FADE_OUT_FRAMES >= self.total_frames {
-                let rem = self.total_frames.saturating_sub(idx + 1);
-                rem as i32 * 256 / FADE_OUT_FRAMES as i32
-            } else {
-                256
-            };
-
-            let mixed = (breath * 3 / 4) + (tone / 5);
-            let sample = (mixed * env) / 256;
-            write_stereo_frame(out, i, sample.clamp(-32767, 32767) as i16);
-        }
-        frames
-    }
+    frames
 }
