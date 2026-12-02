@@ -30,7 +30,7 @@ impl Axp2101Controller {
     {
         let mut axp = Axp2101Async::new(i2c);
         let present = axp.is_battery_present().await?;
-        let charging = axp.is_charging().await?;
+        let charging = axp.is_charging().await? || axp.is_vbus_good().await?;
         let percent = if present {
             axp.get_battery_level().await?.min(100)
         } else {
