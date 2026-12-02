@@ -3,7 +3,7 @@ use crate::grid::{BubbleVisual, bubble_bounds_rect, playfield_rect};
 use crate::config_consts::{
     BATTERY_POLL_INTERVAL, BUTTON_DEBOUNCE_DUR, DISPLAY_MIN_FRAME_INTERVAL, DISPLAY_W,
     SHAKE_COOLDOWN_DUR, SHAKE_POLL_INTERVAL, TILT_HYSTERESIS_LSB, TILT_MAX_STEPS, TILT_STEP_LSB,
-    TILT_UPDATE_INTERVAL, TOUCH_POLL_INTERVAL,
+    TILT_UPDATE_INTERVAL, TOUCH_RELEASE_TIMEOUT,
 };
 use crate::hardware_controllers::{
     Axp2101Controller, BatteryInfo, Co5300DisplayController, Cst9220TouchController,
@@ -13,6 +13,7 @@ use crate::state::effect::{ButtonEvent, Event, ImuEvent, TouchEvent};
 use crate::MESSAGE_CHANNEL_SIZE;
 use defmt::{info, warn};
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
+use embassy_futures::select::{Either, select};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Sender;
 use embassy_sync::signal::Signal;
@@ -250,39 +251,50 @@ pub async fn touch_manager(
         info!("CST9220 touch initialized");
     }
 
-    loop {
-        int_pin.wait_for_falling_edge().await;
-        let mut active_ids: heapless::Vec<u8, 5> = heapless::Vec::new();
+    let mut active_mask: u8 = 0;
 
-        loop {
-            match touch.read_touches().await {
-                Ok(points) if !points.is_empty() => {
-                    for pt in &points {
-                        if !active_ids.contains(&pt.track_id) {
-                            tx.send(Event::Touch(TouchEvent::Point { x: pt.x, y: pt.y }))
-                                .await;
-                        }
+    loop {
+        if active_mask == 0 {
+            int_pin.wait_for_falling_edge().await;
+        } else if matches!(
+            select(
+                int_pin.wait_for_falling_edge(),
+                Timer::after(TOUCH_RELEASE_TIMEOUT),
+            )
+            .await,
+            Either::Second(())
+        ) {
+            active_mask = 0;
+            tx.send(Event::Touch(TouchEvent::Released)).await;
+            continue;
+        }
+
+        match touch.read_touches().await {
+            Ok(points) if !points.is_empty() => {
+                let mut next_mask: u8 = 0;
+                for pt in &points {
+                    let bit = 1u8 << pt.track_id;
+                    if active_mask & bit == 0 {
+                        tx.send(Event::Touch(TouchEvent::Point { x: pt.x, y: pt.y }))
+                            .await;
                     }
-                    active_ids.clear();
-                    for pt in &points {
-                        let _ = active_ids.push(pt.track_id);
-                    }
+                    next_mask |= bit;
                 }
-                Ok(_) => {
-                    if !active_ids.is_empty() {
-                        tx.send(Event::Touch(TouchEvent::Released)).await;
-                    }
-                    break;
-                }
-                Err(e) => {
-                    warn!("CST9220 I2C read error: {}", e);
-                    if !active_ids.is_empty() {
-                        tx.send(Event::Touch(TouchEvent::Released)).await;
-                    }
-                    break;
+                active_mask = next_mask;
+            }
+            Ok(_) => {
+                if active_mask != 0 {
+                    active_mask = 0;
+                    tx.send(Event::Touch(TouchEvent::Released)).await;
                 }
             }
-            Timer::after(TOUCH_POLL_INTERVAL).await;
+            Err(e) => {
+                warn!("CST9220 I2C read error: {}", e);
+                if active_mask != 0 {
+                    active_mask = 0;
+                    tx.send(Event::Touch(TouchEvent::Released)).await;
+                }
+            }
         }
     }
 }
