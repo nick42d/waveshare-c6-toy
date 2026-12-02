@@ -1,7 +1,7 @@
 use crate::{
     config_consts::{POP_ANIM_STEP_DUR, POP_ANIM_STEPS, RESET_WAVE_STEP_DUR},
     grid::{BubbleVisual, hit_test_bubble},
-    hardware_controllers::{AudioController, BatteryInfo, SoundEffect},
+    hardware_controllers::{AudioController, BatteryInfo, SoundEffect, VolumeLevel},
     state::{ActivePop, ScreenShown, State},
     utils::{TimerFuture, timer_future_at, timer_future_in},
 };
@@ -10,12 +10,12 @@ use embassy_time::Instant;
 
 #[must_use]
 #[derive(Debug, defmt::Format)]
-pub struct PlaySound(pub SoundEffect);
+pub struct PlaySound(pub SoundEffect, pub VolumeLevel);
 
 impl Effect<&AudioController<'_>> for PlaySound {
     type Output = ();
     fn resolve(self, audio_controller: &AudioController<'_>) -> Self::Output {
-        audio_controller.play(self.0);
+        audio_controller.play(self.0, self.1);
     }
 }
 
@@ -70,6 +70,7 @@ pub enum TouchEvent {
 #[derive(Copy, Clone, Debug, defmt::Format)]
 pub enum ButtonEvent {
     SoundToggle,
+    VolumeCycle,
 }
 
 #[derive(Copy, Clone, Debug, defmt::Format)]
@@ -91,10 +92,25 @@ impl Effect<&mut State> for Event {
         match self {
             Event::Button(ButtonEvent::SoundToggle) => {
                 state.sound_enabled = !state.sound_enabled;
-                let sound = state.sound_enabled.then_some(PlaySound(SoundEffect::Pop {
-                    pitch_seed: 7,
-                    combo: 0,
-                }));
+                let sound = state.sound_enabled.then_some(PlaySound(
+                    SoundEffect::Pop {
+                        pitch_seed: 7,
+                        combo: 0,
+                    },
+                    state.volume,
+                ));
+                (None, sound)
+            }
+            Event::Button(ButtonEvent::VolumeCycle) => {
+                state.volume = state.volume.next();
+                state.sound_enabled = true;
+                let sound = Some(PlaySound(
+                    SoundEffect::Pop {
+                        pitch_seed: 7,
+                        combo: 0,
+                    },
+                    state.volume,
+                ));
                 (None, sound)
             }
             Event::Imu(ImuEvent::Shaken) => {
@@ -104,7 +120,7 @@ impl Effect<&mut State> for Event {
                 };
                 let sound = state
                     .sound_enabled
-                    .then_some(PlaySound(SoundEffect::SheetReset));
+                    .then_some(PlaySound(SoundEffect::SheetReset, state.volume));
                 (Some(timer), sound)
             }
             Event::Imu(ImuEvent::TiltChanged { dx, dy }) => {
@@ -159,10 +175,13 @@ fn resolve_touch_point(
 
     let sound = state.sound_enabled.then(|| {
         let pitch_seed = ((state.total_popped as u8).wrapping_mul(5)).wrapping_add(index as u8);
-        PlaySound(SoundEffect::Pop {
-            pitch_seed,
-            combo: state.round.combo_count,
-        })
+        PlaySound(
+            SoundEffect::Pop {
+                pitch_seed,
+                combo: state.round.combo_count,
+            },
+            state.volume,
+        )
     });
     let timer = Some(StartTimerEffect::PopAnim {
         index,
@@ -210,6 +229,6 @@ fn resolve_pop_anim_step(
     state.screen_shown = ScreenShown::AllPopped;
     let sound = state
         .sound_enabled
-        .then_some(PlaySound(SoundEffect::AllPopped));
+        .then_some(PlaySound(SoundEffect::AllPopped, state.volume));
     (None, sound)
 }

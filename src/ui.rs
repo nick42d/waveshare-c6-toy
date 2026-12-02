@@ -2,7 +2,7 @@ use crate::config_consts::{DISPLAY_W, HEADER_H, MAX_BUBBLES, SHEET_BG_COLOUR};
 use crate::grid::{
     BubbleVariation, BubbleVisual, CropOffset, bubble_bounds_rect, bubble_center, playfield_rect,
 };
-use crate::hardware_controllers::BatteryInfo;
+use crate::hardware_controllers::{BatteryInfo, VolumeLevel};
 use embedded_graphics::{
     pixelcolor::Rgb565,
     prelude::*,
@@ -24,6 +24,7 @@ pub enum DisplayState {
         playable_count: u8,
         sheets_popped: u32,
         sound_enabled: bool,
+        volume: VolumeLevel,
         battery: Option<BatteryInfo>,
         tilt_x: i8,
         tilt_y: i8,
@@ -60,6 +61,7 @@ where
             playable_count,
             sheets_popped,
             sound_enabled,
+            volume,
             battery,
             tilt_x,
             tilt_y,
@@ -86,6 +88,7 @@ where
                     playable_count: *playable_count,
                     sheets_popped: *sheets_popped,
                     sound_enabled: *sound_enabled,
+                    volume: *volume,
                     battery: *battery,
                 }
                 .draw(display);

@@ -5,7 +5,7 @@ use embedded_graphics::{
 };
 use esp_hal::peripherals::{
     DMA_CH0, DMA_CH1, FROM_CPU_INTR0, GPIO0, GPIO1, GPIO2, GPIO3, GPIO4, GPIO5, GPIO7, GPIO8,
-    GPIO10, GPIO11, GPIO15, GPIO19, GPIO20, GPIO22, GPIO23, I2C0, I2S0, RNG, SPI2, TIMG0,
+    GPIO9, GPIO10, GPIO11, GPIO15, GPIO19, GPIO20, GPIO22, GPIO23, I2C0, I2S0, RNG, SPI2, TIMG0,
 };
 
 // Hardware addresses and bus speeds
@@ -109,6 +109,7 @@ pub struct WaveshareC6Peripherals {
     pub tp_int_pin: GPIO5<'static>,
     pub i2c_scl_pin: GPIO7<'static>,
     pub i2c_sda_pin: GPIO8<'static>,
+    pub boot_btn_pin: GPIO9<'static>,
     pub key_btn_pin: GPIO10<'static>,
     pub tp_rst_pin: GPIO11<'static>,
 
@@ -139,6 +140,7 @@ pub const fn assign_peripherals(
         tp_int_pin: peripherals.GPIO5,
         i2c_scl_pin: peripherals.GPIO7,
         i2c_sda_pin: peripherals.GPIO8,
+        boot_btn_pin: peripherals.GPIO9,
         key_btn_pin: peripherals.GPIO10,
         tp_rst_pin: peripherals.GPIO11,
         i2s_mclk_pin: peripherals.GPIO19,

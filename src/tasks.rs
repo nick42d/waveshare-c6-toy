@@ -6,8 +6,8 @@ use crate::config_consts::{
     TILT_UPDATE_INTERVAL, TOUCH_RELEASE_TIMEOUT,
 };
 use crate::hardware_controllers::{
-    Axp2101Controller, BatteryInfo, Co5300DisplayController, Cst9220TouchController,
-    Es8311AudioController, Qmi8658ImuController, SharedI2cBus, SoundEffect, StripFramebuffer,
+    AudioRequest, Axp2101Controller, BatteryInfo, Co5300DisplayController, Cst9220TouchController,
+    Es8311AudioController, Qmi8658ImuController, SharedI2cBus, StripFramebuffer, VolumeLevel,
 };
 use crate::state::effect::{ButtonEvent, Event, ImuEvent, TouchEvent};
 use crate::MESSAGE_CHANNEL_SIZE;
@@ -105,6 +105,7 @@ async fn render_frame(
                 playable_count: prev_playable,
                 sheets_popped: prev_sheets,
                 sound_enabled: prev_sound,
+                volume: prev_volume,
                 battery: prev_battery,
                 tilt_x: prev_tilt_x,
                 tilt_y: prev_tilt_y,
@@ -117,6 +118,7 @@ async fn render_frame(
                 playable_count,
                 sheets_popped,
                 sound_enabled,
+                volume,
                 battery,
                 tilt_x,
                 tilt_y,
@@ -128,6 +130,7 @@ async fn render_frame(
                 || prev_playable != playable_count
                 || prev_sheets != sheets_popped
                 || prev_sound != sound_enabled
+                || prev_volume != volume
                 || prev_battery != battery
             {
                 display
@@ -137,6 +140,7 @@ async fn render_frame(
                             playable_count: *playable_count,
                             sheets_popped: *sheets_popped,
                             sound_enabled: *sound_enabled,
+                            volume: *volume,
                             battery: *battery,
                         }
                         .draw(target);
@@ -303,27 +307,35 @@ pub async fn touch_manager(
 pub async fn audio_manager(
     i2s_tx: I2sTx<'static, esp_hal::Blocking>,
     tx_buf: DmaTxBuf,
-    audio_signal: &'static Signal<CriticalSectionRawMutex, SoundEffect>,
+    i2c_bus: &'static SharedI2cBus,
+    audio_signal: &'static Signal<CriticalSectionRawMutex, AudioRequest>,
 ) {
     let mut audio = Es8311AudioController::new(i2s_tx, tx_buf);
+    let mut last_volume = VolumeLevel::High;
     info!("Audio manager started");
     loop {
-        let effect = audio_signal.wait().await;
-        audio.play(effect).await;
+        let req = audio_signal.wait().await;
+        if req.volume != last_volume {
+            let mut i2c = i2c_bus.lock().await;
+            Es8311AudioController::set_volume(&mut i2c, req.volume).await;
+            last_volume = req.volume;
+        }
+        audio.play(req.effect).await;
     }
 }
 
-#[embassy_executor::task]
-pub async fn sound_button_manager(
+#[embassy_executor::task(pool_size = 2)]
+pub async fn button_manager(
     mut btn_pin: Input<'static>,
+    event: ButtonEvent,
     tx: Sender<'static, CriticalSectionRawMutex, Event, MESSAGE_CHANNEL_SIZE>,
 ) {
-    info!("Sound toggle button manager started");
+    info!("Button manager started ({:?})", event);
     loop {
         btn_pin.wait_for_falling_edge().await;
         Timer::after(BUTTON_DEBOUNCE_DUR).await;
         if btn_pin.is_low() {
-            tx.send(Event::Button(ButtonEvent::SoundToggle)).await;
+            tx.send(Event::Button(event)).await;
             btn_pin.wait_for_rising_edge().await;
             Timer::after(BUTTON_DEBOUNCE_DUR).await;
         }

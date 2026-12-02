@@ -10,19 +10,58 @@ use esp_hal::i2s::master::I2sTx;
 pub const AUDIO_BUF_BYTES: usize = 8192;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, defmt::Format)]
+pub enum VolumeLevel {
+    Low,
+    Medium,
+    High,
+}
+
+impl VolumeLevel {
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Low => Self::Medium,
+            Self::Medium => Self::High,
+            Self::High => Self::Low,
+        }
+    }
+
+    pub const fn dac_register(self) -> u8 {
+        match self {
+            Self::Low => 0x93,
+            Self::Medium => 0xA7,
+            Self::High => 0xBF,
+        }
+    }
+
+    pub const fn wave_count(self) -> u8 {
+        match self {
+            Self::Low => 1,
+            Self::Medium => 2,
+            Self::High => 3,
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, defmt::Format)]
 pub enum SoundEffect {
     Pop { pitch_seed: u8, combo: u8 },
     AllPopped,
     SheetReset,
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq, defmt::Format)]
+pub struct AudioRequest {
+    pub effect: SoundEffect,
+    pub volume: VolumeLevel,
+}
+
 /// Lightweight handle for resolving `PlaySound` effects from the main event
 /// loop without holding the I2S peripheral directly.
-pub struct AudioController<'a>(pub &'a Signal<CriticalSectionRawMutex, SoundEffect>);
+pub struct AudioController<'a>(pub &'a Signal<CriticalSectionRawMutex, AudioRequest>);
 
 impl AudioController<'_> {
-    pub fn play(&self, effect: SoundEffect) {
-        self.0.signal(effect);
+    pub fn play(&self, effect: SoundEffect, volume: VolumeLevel) {
+        self.0.signal(AudioRequest { effect, volume });
     }
 }
 
@@ -70,6 +109,16 @@ impl<'a> Es8311AudioController<'a> {
             }
         }
         info!("ES8311 audio codec initialized");
+    }
+
+    /// Update the ES8311 DAC volume register over async I2C.
+    pub async fn set_volume(i2c: &mut I2c<'_, esp_hal::Async>, volume: VolumeLevel) {
+        if let Err(e) = i2c
+            .write_async(ES8311_ADDR, &[0x32, volume.dac_register()])
+            .await
+        {
+            warn!("ES8311 I2C volume write failed: {}", e);
+        }
     }
 
     /// Synthesize and stream a sound effect over I2S DMA.

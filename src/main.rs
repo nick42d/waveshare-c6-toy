@@ -12,15 +12,14 @@ use crate::config_consts::{
     AUDIO_SAMPLE_RATE_HZ, DISPLAY_SPI_FREQ_MHZ, I2C_FREQ_KHZ, assign_peripherals,
 };
 use crate::hardware_controllers::{
-    AUDIO_BUF_BYTES, AudioController, Axp2101Controller, Es8311AudioController, SPI_DMA_TX_BYTES,
-    SharedI2cBus, SoundEffect, StripFramebuffer,
+    AUDIO_BUF_BYTES, AudioController, AudioRequest, Axp2101Controller, Es8311AudioController,
+    SPI_DMA_TX_BYTES, SharedI2cBus, StripFramebuffer,
 };
 use crate::round_robin_select::{PollFirst2, unbiased_select_slice};
 use crate::state::State;
-use crate::state::effect::Event;
+use crate::state::effect::{ButtonEvent, Event};
 use crate::tasks::{
-    audio_manager, battery_monitor, display_manager, imu_manager, sound_button_manager,
-    touch_manager,
+    audio_manager, battery_monitor, button_manager, display_manager, imu_manager, touch_manager,
 };
 use crate::utils::TimerFuture;
 use defmt::{debug, error, info};
@@ -62,7 +61,7 @@ static MESSAGE_CHANNEL: Channel<CriticalSectionRawMutex, Event, MESSAGE_CHANNEL_
     Channel::new();
 static DISPLAY_SIGNAL: Signal<CriticalSectionRawMutex, alloc::boxed::Box<DisplayState>> =
     Signal::new();
-static AUDIO_SIGNAL: Signal<CriticalSectionRawMutex, SoundEffect> = Signal::new();
+static AUDIO_SIGNAL: Signal<CriticalSectionRawMutex, AudioRequest> = Signal::new();
 
 #[panic_handler]
 fn panic(panic_info: &core::panic::PanicInfo) -> ! {
@@ -151,13 +150,18 @@ async fn main(spawner: Spawner) -> ! {
         peripherals.key_btn_pin,
         InputConfig::default().with_pull(Pull::Up),
     );
+    let boot_btn = Input::new(
+        peripherals.boot_btn_pin,
+        InputConfig::default().with_pull(Pull::Up),
+    );
 
     let audio_controller = AudioController(&AUDIO_SIGNAL);
     let fb = STRIP_FB.init(StripFramebuffer::new());
     spawner.spawn(display_manager(spi, fb, &DISPLAY_SIGNAL).unwrap());
     spawner.spawn(touch_manager(i2c_bus, tp_rst, tp_int, MESSAGE_CHANNEL.sender()).unwrap());
-    spawner.spawn(audio_manager(i2s_tx, audio_tx_buf, &AUDIO_SIGNAL).unwrap());
-    spawner.spawn(sound_button_manager(key_btn, MESSAGE_CHANNEL.sender()).unwrap());
+    spawner.spawn(audio_manager(i2s_tx, audio_tx_buf, i2c_bus, &AUDIO_SIGNAL).unwrap());
+    spawner.spawn(button_manager(key_btn, ButtonEvent::SoundToggle, MESSAGE_CHANNEL.sender()).unwrap());
+    spawner.spawn(button_manager(boot_btn, ButtonEvent::VolumeCycle, MESSAGE_CHANNEL.sender()).unwrap());
     spawner.spawn(imu_manager(i2c_bus, MESSAGE_CHANNEL.sender()).unwrap());
     spawner.spawn(battery_monitor(i2c_bus, MESSAGE_CHANNEL.sender()).unwrap());
 

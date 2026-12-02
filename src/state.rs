@@ -5,7 +5,7 @@ use crate::{
         MAX_ACTIVE_POPS, MAX_BUBBLES, MAX_COMBO,
     },
     grid::{BubbleVisual, CropOffset, is_bubble_playable},
-    hardware_controllers::BatteryInfo,
+    hardware_controllers::{BatteryInfo, VolumeLevel},
 };
 use embassy_time::Instant;
 
@@ -78,6 +78,7 @@ pub struct State {
     pub sheets_popped: u32,
     pub total_popped: u32,
     pub sound_enabled: bool,
+    pub volume: VolumeLevel,
     pub battery: Option<BatteryInfo>,
     pub tilt_x: i8,
     pub tilt_y: i8,
@@ -100,6 +101,7 @@ impl State {
             sheets_popped: 0,
             total_popped: 0,
             sound_enabled: true,
+            volume: VolumeLevel::High,
             battery: None,
             tilt_x: 0,
             tilt_y: 0,
@@ -180,6 +182,7 @@ impl State {
                     playable_count,
                     sheets_popped: self.sheets_popped,
                     sound_enabled: self.sound_enabled,
+                    volume: self.volume,
                     battery: self.battery,
                     tilt_x: self.tilt_x,
                     tilt_y: self.tilt_y,

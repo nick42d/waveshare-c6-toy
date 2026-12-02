@@ -3,7 +3,7 @@ use crate::config_consts::{
     HEADER_ACCENT_COLOUR, HEADER_BG_COLOUR, HEADER_TEXT_COLOUR, SPEAKER_OFF_COLOUR,
     SPEAKER_ON_COLOUR,
 };
-use crate::hardware_controllers::BatteryInfo;
+use crate::hardware_controllers::{BatteryInfo, VolumeLevel};
 use crate::ui::header_rect;
 use core::fmt::Write;
 use embedded_graphics::{
@@ -29,6 +29,7 @@ pub struct HeaderBar {
     pub playable_count: u8,
     pub sheets_popped: u32,
     pub sound_enabled: bool,
+    pub volume: VolumeLevel,
     pub battery: Option<BatteryInfo>,
 }
 
@@ -69,6 +70,7 @@ impl HeaderBar {
         }
         SpeakerWidget {
             enabled: self.sound_enabled,
+            volume: self.volume,
         }
         .draw(display);
     }
@@ -164,6 +166,7 @@ where
 
 struct SpeakerWidget {
     enabled: bool,
+    volume: VolumeLevel,
 }
 
 impl SpeakerWidget {
@@ -198,25 +201,29 @@ impl SpeakerWidget {
         .draw(display)
         .unwrap();
 
-        draw_speaker_waves(SPEAKER_X, SPEAKER_Y, self.enabled, colour, display);
+        draw_speaker_waves(SPEAKER_X, SPEAKER_Y, self.enabled, self.volume, colour, display);
     }
 }
 
-fn draw_speaker_waves<D>(x: i32, y: i32, sound_enabled: bool, colour: Rgb565, display: &mut D)
-where
+fn draw_speaker_waves<D>(
+    x: i32,
+    y: i32,
+    sound_enabled: bool,
+    volume: VolumeLevel,
+    colour: Rgb565,
+    display: &mut D,
+) where
     D: DrawTarget<Color = Rgb565>,
     D::Error: core::fmt::Debug,
 {
     let stroke = PrimitiveStyle::with_stroke(colour, 2);
     if sound_enabled {
-        Arc::with_center(Point::new(x + 16, y + 11), 12, -55.0.deg(), 110.0.deg())
-            .into_styled(stroke)
-            .draw(display)
-            .unwrap();
-        Arc::with_center(Point::new(x + 16, y + 11), 20, -55.0.deg(), 110.0.deg())
-            .into_styled(stroke)
-            .draw(display)
-            .unwrap();
+        for &diameter in &[10, 18, 26][..volume.wave_count() as usize] {
+            Arc::with_center(Point::new(x + 16, y + 11), diameter, -55.0.deg(), 110.0.deg())
+                .into_styled(stroke)
+                .draw(display)
+                .unwrap();
+        }
     } else {
         Line::new(Point::new(x + 19, y + 5), Point::new(x + 29, y + 17))
             .into_styled(stroke)
