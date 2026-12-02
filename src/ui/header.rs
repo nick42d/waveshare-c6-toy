@@ -23,8 +23,12 @@ const BATTERY_W: u32 = 36;
 const BATTERY_H: u32 = 18;
 const SPEAKER_X: i32 = 414;
 const SPEAKER_Y: i32 = 26;
+const SPEAKER_WAVE_DIAMETERS: [u32; 3] = [10, 18, 26];
+const SPEAKER_ARC_START_DEG: f32 = -55.0;
+const SPEAKER_ARC_SWEEP_DEG: f32 = 110.0;
 
-pub struct HeaderBar {
+#[derive(Copy, Clone, PartialEq, Eq, defmt::Format)]
+pub struct HeaderState {
     pub popped_count: u8,
     pub playable_count: u8,
     pub sheets_popped: u32,
@@ -33,12 +37,15 @@ pub struct HeaderBar {
     pub battery: Option<BatteryInfo>,
 }
 
+pub struct HeaderBar(pub HeaderState);
+
 impl HeaderBar {
     pub fn draw<D>(&self, display: &mut D)
     where
         D: DrawTarget<Color = Rgb565>,
         D::Error: core::fmt::Debug,
     {
+        let s = self.0;
         header_rect()
             .into_styled(PrimitiveStyle::with_fill(HEADER_BG_COLOUR))
             .draw(display)
@@ -48,31 +55,41 @@ impl HeaderBar {
         let sub_style = MonoTextStyle::new(&FONT_10X20, HEADER_ACCENT_COLOUR);
 
         let mut count_str = heapless::String::<20>::new();
-        core::write!(
-            &mut count_str,
-            "Popped: {}/{}",
-            self.popped_count,
-            self.playable_count
-        )
-        .unwrap();
+        core::write!(&mut count_str, "Popped: {}/{}", s.popped_count, s.playable_count).unwrap();
         Text::new(&count_str, Point::new(TEXT_X, COUNT_Y), title_style)
             .draw(display)
             .unwrap();
 
         let mut sheets_str = heapless::String::<20>::new();
-        core::write!(&mut sheets_str, "Sheets: {}", self.sheets_popped).unwrap();
+        core::write!(&mut sheets_str, "Sheets: {}", s.sheets_popped).unwrap();
         Text::new(&sheets_str, Point::new(TEXT_X, SHEETS_Y), sub_style)
             .draw(display)
             .unwrap();
 
-        if let Some(info) = self.battery {
+        if let Some(info) = s.battery {
             BatteryWidget(info).draw(display);
         }
         SpeakerWidget {
-            enabled: self.sound_enabled,
-            volume: self.volume,
+            enabled: s.sound_enabled,
+            volume: s.volume,
         }
         .draw(display);
+    }
+}
+
+fn battery_fill_colour(percent: u8) -> Rgb565 {
+    if percent <= BATTERY_LOW_THRESHOLD_PCT {
+        BATTERY_LOW_COLOUR
+    } else {
+        BATTERY_OK_COLOUR
+    }
+}
+
+fn battery_fill_width(percent: u8, max_fill: u32) -> u32 {
+    if percent == 0 {
+        0
+    } else {
+        (max_fill * percent as u32 / 100).max(2)
     }
 }
 
@@ -102,14 +119,8 @@ impl BatteryWidget {
 
         let mut label = heapless::String::<6>::new();
         let label_colour = if info.present {
-            let fill_colour = if info.percent <= BATTERY_LOW_THRESHOLD_PCT {
-                BATTERY_LOW_COLOUR
-            } else {
-                BATTERY_OK_COLOUR
-            };
-            let max_fill = BATTERY_W - 4;
-            let fill_w = (max_fill * info.percent as u32 / 100)
-                .max(if info.percent > 0 { 2 } else { 0 });
+            let fill_colour = battery_fill_colour(info.percent);
+            let fill_w = battery_fill_width(info.percent, BATTERY_W - 4);
             if fill_w > 0 {
                 Rectangle::new(
                     Point::new(BATTERY_X + 2, BATTERY_Y + 2),
@@ -218,11 +229,16 @@ fn draw_speaker_waves<D>(
 {
     let stroke = PrimitiveStyle::with_stroke(colour, 2);
     if sound_enabled {
-        for &diameter in &[10, 18, 26][..volume.wave_count() as usize] {
-            Arc::with_center(Point::new(x + 16, y + 11), diameter, -55.0.deg(), 110.0.deg())
-                .into_styled(stroke)
-                .draw(display)
-                .unwrap();
+        for &diameter in &SPEAKER_WAVE_DIAMETERS[..volume.wave_count() as usize] {
+            Arc::with_center(
+                Point::new(x + 16, y + 11),
+                diameter,
+                SPEAKER_ARC_START_DEG.deg(),
+                SPEAKER_ARC_SWEEP_DEG.deg(),
+            )
+            .into_styled(stroke)
+            .draw(display)
+            .unwrap();
         }
     } else {
         Line::new(Point::new(x + 19, y + 5), Point::new(x + 29, y + 17))

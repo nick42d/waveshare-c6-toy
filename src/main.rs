@@ -224,19 +224,19 @@ async fn main(spawner: Spawner) -> ! {
             }
         };
 
-        let (pop_anim_effect, sound_effect, needs_sheet_layout) = event.resolve(&mut state);
-        if needs_sheet_layout {
+        let effects = event.resolve(&mut state);
+        if effects.regenerate_sheet {
             state.set_sheet_layout(CropOffset::random(&rng), || BubbleStyle::random(&rng));
         }
         settings_store.save(state.audio_settings());
 
-        if let Some(effect) = pop_anim_effect {
+        if let Some(effect) = effects.timer {
             let Ok(()) = futures_executor.push(effect.resolve(())) else {
                 panic!("Ran out of space in futures executor");
             };
         }
 
-        if let Some(effect) = sound_effect {
+        if let Some(effect) = effects.sound {
             effect.resolve(&audio_controller);
         }
 

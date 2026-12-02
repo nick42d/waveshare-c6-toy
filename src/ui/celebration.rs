@@ -16,6 +16,23 @@ const CARD_Y: i32 = 96;
 const CARD_W: u32 = 380;
 const CARD_H: u32 = 288;
 const CARD_INSET: i32 = 6;
+const CARD_OUTER_RADIUS: u32 = 18;
+const CARD_INNER_RADIUS: u32 = 14;
+const TITLE_Y: i32 = 140;
+const LAST_TIME_Y: i32 = 182;
+const BEST_TIME_Y: i32 = 212;
+const NEW_BEST_Y: i32 = 242;
+const TOTALS_Y: i32 = 286;
+const PROMPT_Y: i32 = 338;
+
+#[derive(Copy, Clone, PartialEq, Eq, defmt::Format)]
+pub struct CelebrationScreen {
+    pub sheets_popped: u32,
+    pub total_popped: u32,
+    pub last_clear_ms: Option<u32>,
+    pub best_clear_ms: Option<u32>,
+    pub is_new_best: bool,
+}
 
 fn draw_centered_line<D>(text: &str, pos: Point, colour: Rgb565, display: &mut D)
 where
@@ -85,7 +102,7 @@ where
         .stroke_color(BUBBLE_RIM_COLOUR)
         .stroke_width(3)
         .build();
-    RoundedRectangle::with_equal_corners(outer, Size::new(18, 18))
+    RoundedRectangle::with_equal_corners(outer, Size::new(CARD_OUTER_RADIUS, CARD_OUTER_RADIUS))
         .into_styled(outer_style)
         .draw(display)
         .unwrap();
@@ -97,69 +114,76 @@ where
             CARD_H - (CARD_INSET as u32) * 2,
         ),
     );
-    RoundedRectangle::with_equal_corners(inner, Size::new(14, 14))
+    RoundedRectangle::with_equal_corners(inner, Size::new(CARD_INNER_RADIUS, CARD_INNER_RADIUS))
         .into_styled(PrimitiveStyle::with_stroke(HEADER_ACCENT_COLOUR, 1))
         .draw(display)
         .unwrap();
 }
 
-pub fn draw_all_popped_screen<D>(
-    sheets_popped: u32,
-    total_popped: u32,
-    last_clear_ms: Option<u32>,
-    best_clear_ms: Option<u32>,
-    is_new_best: bool,
-    display: &mut D,
-) where
-    D: DrawTarget<Color = Rgb565>,
-    D::Error: core::fmt::Debug,
-{
-    display.clear(BACKGROUND_COLOUR).unwrap();
-    draw_confetti(display);
-    draw_all_popped_card(display);
+impl CelebrationScreen {
+    pub fn draw<D>(&self, display: &mut D)
+    where
+        D: DrawTarget<Color = Rgb565>,
+        D::Error: core::fmt::Debug,
+    {
+        display.clear(BACKGROUND_COLOUR).unwrap();
+        draw_confetti(display);
+        draw_all_popped_card(display);
 
-    let cx = DISPLAY_W as i32 / 2;
+        let cx = DISPLAY_W as i32 / 2;
 
-    draw_centered_line(
-        "ALL POPPED!",
-        Point::new(cx, 140),
-        CELEBRATION_TEXT_COLOUR,
-        display,
-    );
-
-    let mut line_buf = heapless::String::<28>::new();
-    if let Some(ms) = last_clear_ms {
-        format_duration_line(&mut line_buf, "Time", ms);
-        draw_centered_line(&line_buf, Point::new(cx, 182), HEADER_TEXT_COLOUR, display);
-    }
-
-    if let Some(best_ms) = best_clear_ms {
-        format_duration_line(&mut line_buf, "Best", best_ms);
-        let best_colour = if is_new_best {
-            CELEBRATION_TEXT_COLOUR
-        } else {
-            HEADER_ACCENT_COLOUR
-        };
-        draw_centered_line(&line_buf, Point::new(cx, 212), best_colour, display);
-    }
-
-    if is_new_best {
         draw_centered_line(
-            "NEW BEST!",
-            Point::new(cx, 242),
+            "ALL POPPED!",
+            Point::new(cx, TITLE_Y),
             CELEBRATION_TEXT_COLOUR,
             display,
         );
+
+        let mut line_buf = heapless::String::<28>::new();
+        if let Some(ms) = self.last_clear_ms {
+            format_duration_line(&mut line_buf, "Time", ms);
+            draw_centered_line(
+                &line_buf,
+                Point::new(cx, LAST_TIME_Y),
+                HEADER_TEXT_COLOUR,
+                display,
+            );
+        }
+
+        if let Some(best_ms) = self.best_clear_ms {
+            format_duration_line(&mut line_buf, "Best", best_ms);
+            let best_colour = if self.is_new_best {
+                CELEBRATION_TEXT_COLOUR
+            } else {
+                HEADER_ACCENT_COLOUR
+            };
+            draw_centered_line(&line_buf, Point::new(cx, BEST_TIME_Y), best_colour, display);
+        }
+
+        if self.is_new_best {
+            draw_centered_line(
+                "NEW BEST!",
+                Point::new(cx, NEW_BEST_Y),
+                CELEBRATION_TEXT_COLOUR,
+                display,
+            );
+        }
+
+        line_buf.clear();
+        core::write!(
+            &mut line_buf,
+            "Sheets: {}  Pops: {}",
+            self.sheets_popped,
+            self.total_popped
+        )
+        .unwrap();
+        draw_centered_line(&line_buf, Point::new(cx, TOTALS_Y), HEADER_TEXT_COLOUR, display);
+
+        draw_centered_line(
+            "Shake to reset",
+            Point::new(cx, PROMPT_Y),
+            HEADER_ACCENT_COLOUR,
+            display,
+        );
     }
-
-    line_buf.clear();
-    core::write!(&mut line_buf, "Sheets: {}  Pops: {}", sheets_popped, total_popped).unwrap();
-    draw_centered_line(&line_buf, Point::new(cx, 286), HEADER_TEXT_COLOUR, display);
-
-    draw_centered_line(
-        "Shake to reset",
-        Point::new(cx, 338),
-        HEADER_ACCENT_COLOUR,
-        display,
-    );
 }

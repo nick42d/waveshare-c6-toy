@@ -84,8 +84,25 @@ pub enum TimerEvent {
     ResetAnimStep { sheet_gen: u32 },
 }
 
+#[derive(Debug, Default, defmt::Format)]
+pub struct ResolveEffects {
+    pub timer: Option<StartTimerEffect>,
+    pub sound: Option<PlaySound>,
+    pub regenerate_sheet: bool,
+}
+
+impl ResolveEffects {
+    const fn none() -> Self {
+        Self {
+            timer: None,
+            sound: None,
+            regenerate_sheet: false,
+        }
+    }
+}
+
 impl Effect<&mut State> for Event {
-    type Output = (Option<StartTimerEffect>, Option<PlaySound>, bool);
+    type Output = ResolveEffects;
 
     fn resolve(self, state: &mut State) -> Self::Output {
         match self {
@@ -98,72 +115,71 @@ impl Effect<&mut State> for Event {
                     },
                     state.volume,
                 ));
-                (None, sound, false)
+                ResolveEffects {
+                    sound,
+                    ..ResolveEffects::none()
+                }
             }
             Event::Button(ButtonEvent::VolumeCycle) => {
                 state.volume = state.volume.next();
                 state.sound_enabled = true;
-                let sound = Some(PlaySound(
-                    SoundEffect::Pop {
-                        pitch_seed: 7,
-                        combo: 0,
-                    },
-                    state.volume,
-                ));
-                (None, sound, false)
+                ResolveEffects {
+                    sound: Some(PlaySound(
+                        SoundEffect::Pop {
+                            pitch_seed: 7,
+                            combo: 0,
+                        },
+                        state.volume,
+                    )),
+                    ..ResolveEffects::none()
+                }
             }
             Event::Imu(ImuEvent::Shaken) => {
                 state.reset_sheet();
-                let timer = StartTimerEffect::ResetAnim {
-                    sheet_gen: state.sheet_gen,
-                };
-                let sound = state
-                    .sound_enabled
-                    .then_some(PlaySound(SoundEffect::SheetReset, state.volume));
-                (Some(timer), sound, true)
+                ResolveEffects {
+                    timer: Some(StartTimerEffect::ResetAnim {
+                        sheet_gen: state.sheet_gen,
+                    }),
+                    sound: state
+                        .sound_enabled
+                        .then_some(PlaySound(SoundEffect::SheetReset, state.volume)),
+                    regenerate_sheet: true,
+                }
             }
             Event::Imu(ImuEvent::TiltChanged { dx, dy }) => {
                 state.tilt_x = dx;
                 state.tilt_y = dy;
-                (None, None, false)
+                ResolveEffects::none()
             }
-            Event::Touch(TouchEvent::Point { x, y }) => {
-                let (timer, sound) = resolve_touch_point(x, y, state);
-                (timer, sound, false)
-            }
+            Event::Touch(TouchEvent::Point { x, y }) => resolve_touch_point(x, y, state),
             Event::BatteryMonitorUpdate(info) => {
                 state.battery = Some(info);
-                (None, None, false)
+                ResolveEffects::none()
             }
             Event::Timer(TimerEvent::PopAnimStep { index, started_at }) => {
-                let (timer, sound) = resolve_pop_anim_step(index, started_at, state);
-                (timer, sound, false)
+                resolve_pop_anim_step(index, started_at, state)
             }
-            Event::Timer(TimerEvent::ResetAnimStep { sheet_gen }) => {
-                let timer = (sheet_gen == state.sheet_gen && state.advance_reset_wave())
-                    .then_some(StartTimerEffect::ResetAnim { sheet_gen });
-                (timer, None, false)
-            }
+            Event::Timer(TimerEvent::ResetAnimStep { sheet_gen }) => ResolveEffects {
+                timer: (sheet_gen == state.sheet_gen && state.advance_reset_wave())
+                    .then_some(StartTimerEffect::ResetAnim { sheet_gen }),
+                ..ResolveEffects::none()
+            },
         }
     }
 }
 
-fn resolve_touch_point(
-    x: u16,
-    y: u16,
-    state: &mut State,
-) -> (Option<StartTimerEffect>, Option<PlaySound>) {
+fn resolve_touch_point(x: u16, y: u16, state: &mut State) -> ResolveEffects {
     if state.screen_shown != ScreenShown::Playing {
-        return (None, None);
+        return ResolveEffects::none();
     }
     let Some(index) = hit_test_bubble(state.crop, x, y) else {
-        return (None, None);
+        return ResolveEffects::none();
     };
     if state.bubbles[index].visual != BubbleVisual::Unpopped {
-        return (None, None);
+        return ResolveEffects::none();
     }
     let Some(slot) = state.active_pops.iter_mut().find(|s| s.is_none()) else {
-        return (None, None);
+        return ResolveEffects::none();
     };
 
     let now = Instant::now();
@@ -190,47 +206,51 @@ fn resolve_touch_point(
         started_at: now,
         next_at: now + POP_ANIM_STEP_DUR,
     });
-    (timer, sound)
+    ResolveEffects {
+        timer,
+        sound,
+        regenerate_sheet: false,
+    }
 }
 
-fn resolve_pop_anim_step(
-    index: usize,
-    started_at: Instant,
-    state: &mut State,
-) -> (Option<StartTimerEffect>, Option<PlaySound>) {
+fn resolve_pop_anim_step(index: usize, started_at: Instant, state: &mut State) -> ResolveEffects {
     let Some(slot) = state
         .active_pops
         .iter_mut()
         .find(|s| matches!(s, Some(pop) if pop.index == index && pop.started_at == started_at))
     else {
-        return (None, None);
+        return ResolveEffects::none();
     };
     let BubbleVisual::Popping(step) = state.bubbles[index].visual else {
-        return (None, None);
+        return ResolveEffects::none();
     };
 
     let next_step = step + 1;
     if next_step < POP_ANIM_STEPS {
         state.bubbles[index].visual = BubbleVisual::Popping(next_step);
-        let timer = Some(StartTimerEffect::PopAnim {
-            index,
-            started_at,
-            next_at: started_at + POP_ANIM_STEP_DUR * (next_step as u32 + 1),
-        });
-        return (timer, None);
+        return ResolveEffects {
+            timer: Some(StartTimerEffect::PopAnim {
+                index,
+                started_at,
+                next_at: started_at + POP_ANIM_STEP_DUR * (next_step as u32 + 1),
+            }),
+            ..ResolveEffects::none()
+        };
     }
 
     state.bubbles[index].visual = BubbleVisual::Popped;
     *slot = None;
     if !state.all_playable_popped() {
-        return (None, None);
+        return ResolveEffects::none();
     }
 
     state.sheets_popped += 1;
     state.round.record_clear(Instant::now());
     state.screen_shown = ScreenShown::AllPopped;
-    let sound = state
-        .sound_enabled
-        .then_some(PlaySound(SoundEffect::AllPopped, state.volume));
-    (None, sound)
+    ResolveEffects {
+        sound: state
+            .sound_enabled
+            .then_some(PlaySound(SoundEffect::AllPopped, state.volume)),
+        ..ResolveEffects::none()
+    }
 }

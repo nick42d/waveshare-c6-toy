@@ -97,12 +97,7 @@ async fn render_frame(
         (
             Some(DisplayState::Playing {
                 bubbles: prev_bubbles,
-                popped_count: prev_popped,
-                playable_count: prev_playable,
-                sheets_popped: prev_sheets,
-                sound_enabled: prev_sound,
-                volume: prev_volume,
-                battery: prev_battery,
+                header: prev_header,
                 tilt_x: prev_tilt_x,
                 tilt_y: prev_tilt_y,
                 crop: prev_crop,
@@ -110,36 +105,17 @@ async fn render_frame(
             }),
             DisplayState::Playing {
                 bubbles,
-                popped_count,
-                playable_count,
-                sheets_popped,
-                sound_enabled,
-                volume,
-                battery,
+                header,
                 tilt_x,
                 tilt_y,
                 crop,
                 sheet_gen,
             },
         ) if prev_crop == crop && prev_gen == sheet_gen => {
-            if prev_popped != popped_count
-                || prev_playable != playable_count
-                || prev_sheets != sheets_popped
-                || prev_sound != sound_enabled
-                || prev_volume != volume
-                || prev_battery != battery
-            {
+            if prev_header != header {
                 display
                     .draw_region(header_rect(), |target| {
-                        HeaderBar {
-                            popped_count: *popped_count,
-                            playable_count: *playable_count,
-                            sheets_popped: *sheets_popped,
-                            sound_enabled: *sound_enabled,
-                            volume: *volume,
-                            battery: *battery,
-                        }
-                        .draw(target);
+                        HeaderBar(*header).draw(target);
                     })
                     .await;
             }

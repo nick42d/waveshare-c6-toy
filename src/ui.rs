@@ -1,8 +1,5 @@
 use crate::config_consts::{DISPLAY_W, HEADER_H, MAX_BUBBLES, SHEET_BG_COLOUR};
-use crate::grid::{
-    Bubble, CropOffset, bubble_bounds_rect, bubble_center, playfield_rect,
-};
-use crate::hardware_controllers::{BatteryInfo, VolumeLevel};
+use crate::grid::{Bubble, CropOffset, bubble_bounds_rect, bubble_center, playfield_rect};
 use embedded_graphics::{
     pixelcolor::Rgb565,
     prelude::*,
@@ -13,31 +10,20 @@ pub mod bubble;
 pub mod celebration;
 pub mod header;
 
-pub use celebration::draw_all_popped_screen;
-pub use header::HeaderBar;
+pub use celebration::CelebrationScreen;
+pub use header::{HeaderBar, HeaderState};
 
 #[derive(Clone, PartialEq, Eq, defmt::Format)]
 pub enum DisplayState {
     Playing {
         bubbles: alloc::boxed::Box<[Bubble; MAX_BUBBLES]>,
-        popped_count: u8,
-        playable_count: u8,
-        sheets_popped: u32,
-        sound_enabled: bool,
-        volume: VolumeLevel,
-        battery: Option<BatteryInfo>,
+        header: HeaderState,
         tilt_x: i8,
         tilt_y: i8,
         crop: CropOffset,
         sheet_gen: u32,
     },
-    AllPopped {
-        sheets_popped: u32,
-        total_popped: u32,
-        last_clear_ms: Option<u32>,
-        best_clear_ms: Option<u32>,
-        is_new_best: bool,
-    },
+    AllPopped(CelebrationScreen),
 }
 
 pub const fn header_rect() -> Rectangle {
@@ -57,12 +43,7 @@ where
     match state {
         DisplayState::Playing {
             bubbles,
-            popped_count,
-            playable_count,
-            sheets_popped,
-            sound_enabled,
-            volume,
-            battery,
+            header,
             tilt_x,
             tilt_y,
             crop,
@@ -75,32 +56,11 @@ where
                 draw_playfield(*crop, bubbles, *tilt_x, *tilt_y, pf_clip, display);
             }
             if rects_overlap(header_rect(), clip) {
-                HeaderBar {
-                    popped_count: *popped_count,
-                    playable_count: *playable_count,
-                    sheets_popped: *sheets_popped,
-                    sound_enabled: *sound_enabled,
-                    volume: *volume,
-                    battery: *battery,
-                }
-                .draw(display);
+                HeaderBar(*header).draw(display);
             }
         }
-        DisplayState::AllPopped {
-            sheets_popped,
-            total_popped,
-            last_clear_ms,
-            best_clear_ms,
-            is_new_best,
-        } => {
-            draw_all_popped_screen(
-                *sheets_popped,
-                *total_popped,
-                *last_clear_ms,
-                *best_clear_ms,
-                *is_new_best,
-                display,
-            );
+        DisplayState::AllPopped(celebration) => {
+            celebration.draw(display);
         }
     }
 }

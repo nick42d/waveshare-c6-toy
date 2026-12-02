@@ -1,11 +1,11 @@
 use crate::{
-    ui::DisplayState,
     config_consts::{
         COMBO_WINDOW, FULL_GRID_COLS, FULL_GRID_ROWS, INFLATE_ANIM_STEPS, MAX_ACTIVE_POPS,
         MAX_BUBBLES, MAX_COMBO,
     },
     grid::{Bubble, BubbleStyle, BubbleVisual, CropOffset, is_bubble_playable},
     hardware_controllers::{AudioSettings, BatteryInfo, VolumeLevel},
+    ui::{CelebrationScreen, DisplayState, HeaderState},
 };
 use embassy_time::Instant;
 
@@ -71,22 +71,9 @@ impl RoundStats {
     }
 }
 
-fn alloc_bubbles(
-    mut next_style: impl FnMut() -> BubbleStyle,
-) -> alloc::boxed::Box<[Bubble; MAX_BUBBLES]> {
-    let mut v = alloc::vec::Vec::with_capacity(MAX_BUBBLES);
-    for _ in 0..MAX_BUBBLES {
-        v.push(Bubble {
-            visual: BubbleVisual::Unpopped,
-            style: next_style(),
-        });
-    }
-    v.into_boxed_slice().try_into().ok().unwrap()
-}
-
-fn clone_bubbles(bubbles: &[Bubble; MAX_BUBBLES]) -> alloc::boxed::Box<[Bubble; MAX_BUBBLES]> {
-    let mut v = alloc::vec::Vec::with_capacity(MAX_BUBBLES);
-    v.extend_from_slice(bubbles);
+fn box_array<T, const N: usize>(iter: impl Iterator<Item = T>) -> alloc::boxed::Box<[T; N]> {
+    let mut v = alloc::vec::Vec::with_capacity(N);
+    v.extend(iter.take(N));
     v.into_boxed_slice().try_into().ok().unwrap()
 }
 
@@ -113,10 +100,13 @@ impl State {
     pub fn new(
         audio: AudioSettings,
         crop: CropOffset,
-        next_style: impl FnMut() -> BubbleStyle,
+        mut next_style: impl FnMut() -> BubbleStyle,
     ) -> Self {
         Self {
-            bubbles: alloc_bubbles(next_style),
+            bubbles: box_array((0..MAX_BUBBLES).map(|_| Bubble {
+                visual: BubbleVisual::Unpopped,
+                style: next_style(),
+            })),
             active_pops: [None; MAX_ACTIVE_POPS],
             sheets_popped: 0,
             total_popped: 0,
@@ -210,26 +200,28 @@ impl State {
                         (popped + is_popped, playable + 1)
                     });
                 DisplayState::Playing {
-                    bubbles: clone_bubbles(&self.bubbles),
-                    popped_count,
-                    playable_count,
-                    sheets_popped: self.sheets_popped,
-                    sound_enabled: self.sound_enabled,
-                    volume: self.volume,
-                    battery: self.battery,
+                    bubbles: box_array(self.bubbles.iter().copied()),
+                    header: HeaderState {
+                        popped_count,
+                        playable_count,
+                        sheets_popped: self.sheets_popped,
+                        sound_enabled: self.sound_enabled,
+                        volume: self.volume,
+                        battery: self.battery,
+                    },
                     tilt_x: self.tilt_x,
                     tilt_y: self.tilt_y,
                     crop: self.crop,
                     sheet_gen: self.sheet_gen,
                 }
             }
-            ScreenShown::AllPopped => DisplayState::AllPopped {
+            ScreenShown::AllPopped => DisplayState::AllPopped(CelebrationScreen {
                 sheets_popped: self.sheets_popped,
                 total_popped: self.total_popped,
                 last_clear_ms: self.round.last_clear_ms,
                 best_clear_ms: self.round.best_clear_ms,
                 is_new_best: self.round.is_new_best,
-            },
+            }),
         }
     }
 
