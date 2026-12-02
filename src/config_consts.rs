@@ -18,14 +18,14 @@ pub const I2C_FREQ_KHZ: u32 = 400;
 pub const AUDIO_SAMPLE_RATE_HZ: u32 = 16_000;
 
 // Full-bleed bubble wrap grid and header layout (even-aligned for CO5300)
-pub const FULL_GRID_COLS: usize = 10;
-pub const FULL_GRID_ROWS: usize = 9;
+pub const FULL_GRID_COLS: usize = 9;
+pub const FULL_GRID_ROWS: usize = 8;
 pub const MAX_BUBBLES: usize = FULL_GRID_COLS * FULL_GRID_ROWS;
 pub const MAX_ACTIVE_POPS: usize = 8;
-pub const FULL_CELL_SIZE: i32 = 66;
-pub const FULL_ROW_STEP: i32 = 58;
-pub const FULL_BUBBLE_DIAMETER: u32 = 56;
-pub const BUBBLE_BOUNDS_SIZE: u32 = 84;
+pub const FULL_CELL_SIZE: i32 = 76;
+pub const FULL_ROW_STEP: i32 = 66;
+pub const FULL_BUBBLE_DIAMETER: u32 = 66;
+pub const BUBBLE_BOUNDS_SIZE: u32 = 96;
 pub const BUBBLE_PLAYABLE_MARGIN: i32 = 4;
 pub const BUBBLE_HIT_SLACK: i32 = 4;
 pub const HEADER_H: u32 = 64;

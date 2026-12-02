@@ -57,7 +57,7 @@ where
                 .stroke_color(BUBBLE_RIM_COLOUR)
                 .stroke_width(1)
                 .build();
-            Circle::with_center(center, 22)
+            Circle::with_center(center, 26)
                 .into_styled(style)
                 .draw(display)
                 .unwrap();
@@ -68,11 +68,11 @@ where
                 .stroke_color(BUBBLE_RIM_COLOUR)
                 .stroke_width(2)
                 .build();
-            Circle::with_center(center, 42)
+            Circle::with_center(center, 48)
                 .into_styled(style)
                 .draw(display)
                 .unwrap();
-            Circle::with_center(center + Point::new(-2, -2), 26)
+            Circle::with_center(center + Point::new(-2, -2), 32)
                 .into_styled(PrimitiveStyle::with_fill(BUBBLE_CORE_COLOUR))
                 .draw(display)
                 .unwrap();
@@ -87,7 +87,7 @@ where
                 .into_styled(style)
                 .draw(display)
                 .unwrap();
-            Circle::with_center(center + Point::new(-5, -5), 11)
+            Circle::with_center(center + Point::new(-5, -5), 13)
                 .into_styled(PrimitiveStyle::with_fill(BUBBLE_HIGHLIGHT_COLOUR))
                 .draw(display)
                 .unwrap();
@@ -145,12 +145,14 @@ fn draw_bubble_unpopped<D>(
         .draw(display)
         .unwrap();
 
+    let core_diameter = FULL_BUBBLE_DIAMETER - 20;
+    let core_radius = core_diameter as i32 / 2;
     let core_offset = clamp_offset_to_ellipse(
         Point::new(-2 + tx, -2 + ty),
-        inner_rx - 18,
-        inner_ry - 18,
+        inner_rx - core_radius,
+        inner_ry - core_radius,
     );
-    Circle::with_center(c + core_offset, FULL_BUBBLE_DIAMETER - 20)
+    Circle::with_center(c + core_offset, core_diameter)
         .into_styled(PrimitiveStyle::with_fill(BUBBLE_CORE_COLOUR))
         .draw(display)
         .unwrap();
@@ -159,10 +161,10 @@ fn draw_bubble_unpopped<D>(
 
     let spec_offset = clamp_offset_to_ellipse(
         Point::new(-3 + tx * 2, -3 + ty * 2),
-        inner_rx - 6,
-        inner_ry - 6,
+        inner_rx - 7,
+        inner_ry - 7,
     );
-    Circle::with_center(c + spec_offset, 11)
+    Circle::with_center(c + spec_offset, 13)
         .into_styled(PrimitiveStyle::with_fill(BUBBLE_HIGHLIGHT_COLOUR))
         .draw(display)
         .unwrap();
@@ -172,7 +174,7 @@ fn draw_bubble_unpopped<D>(
         inner_rx - 3,
         inner_ry - 3,
     );
-    Circle::with_center(c + bounce_offset, 5)
+    Circle::with_center(c + bounce_offset, 6)
         .into_styled(PrimitiveStyle::with_fill(BUBBLE_HIGHLIGHT_COLOUR))
         .draw(display)
         .unwrap();
@@ -250,7 +252,7 @@ where
                 .into_styled(PrimitiveStyle::with_stroke(BUBBLE_POPPING_RING_COLOUR, 3))
                 .draw(display)
                 .unwrap();
-            draw_pop_sparks(c, 11, 28, display);
+            draw_pop_sparks(c, 13, 33, display);
         }
         2 => {
             Circle::with_center(c, (FULL_CELL_SIZE - 2) as u32)
@@ -261,7 +263,7 @@ where
                 .into_styled(PrimitiveStyle::with_fill(BUBBLE_POPPING_FLASH_COLOUR))
                 .draw(display)
                 .unwrap();
-            draw_pop_spark_dots(c, 26, display);
+            draw_pop_spark_dots(c, 31, display);
         }
         3 => {
             Circle::with_center(c, FULL_BUBBLE_DIAMETER - 2)
