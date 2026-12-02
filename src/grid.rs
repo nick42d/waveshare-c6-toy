@@ -102,18 +102,27 @@ pub struct BubbleStyle {
     pub popped_crease: PoppedCrease,
 }
 
+const JITTER_SPAN: u32 = 5;
+const JITTER_MIN: i8 = -2;
+const WOBBLE_SPAN: u32 = 10;
+const WOBBLE_MIN: i8 = -5;
+
+fn pick<T: Copy>(items: &[T], rand: u32) -> T {
+    items[(rand as usize) % items.len()]
+}
+
 impl BubbleStyle {
     pub fn random(rng: &Rng) -> Self {
         let r0 = rng.random();
         let r1 = rng.random();
         Self {
-            jitter_x: (r0 % 5) as i8 - 2,
-            jitter_y: ((r0 >> 3) % 5) as i8 - 2,
-            wobble_w: ((r0 >> 6) % 10) as i8 - 5,
-            wobble_h: ((r0 >> 10) % 10) as i8 - 5,
-            tint: BubbleTint::ALL[(r1 as usize) % BubbleTint::ALL.len()],
-            unpopped_crease: UnpoppedCrease::ALL[((r1 >> 4) as usize) % UnpoppedCrease::ALL.len()],
-            popped_crease: PoppedCrease::ALL[((r1 >> 8) as usize) % PoppedCrease::ALL.len()],
+            jitter_x: (r0 % JITTER_SPAN) as i8 + JITTER_MIN,
+            jitter_y: ((r0 >> 3) % JITTER_SPAN) as i8 + JITTER_MIN,
+            wobble_w: ((r0 >> 6) % WOBBLE_SPAN) as i8 + WOBBLE_MIN,
+            wobble_h: ((r0 >> 10) % WOBBLE_SPAN) as i8 + WOBBLE_MIN,
+            tint: pick(&BubbleTint::ALL, r1),
+            unpopped_crease: pick(&UnpoppedCrease::ALL, r1 >> 4),
+            popped_crease: pick(&PoppedCrease::ALL, r1 >> 8),
         }
     }
 
