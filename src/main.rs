@@ -8,13 +8,11 @@
 #![deny(clippy::large_stack_frames)]
 
 use crate::ui::DisplayState;
-use crate::config_consts::{
-    AUDIO_SAMPLE_RATE_HZ, DISPLAY_SPI_FREQ_MHZ, I2C_FREQ_KHZ, assign_peripherals,
-};
+use crate::config_consts::{I2C_FREQ_KHZ, assign_peripherals};
 use crate::grid::{BubbleStyle, CropOffset};
 use crate::hardware_controllers::{
     AUDIO_BUF_BYTES, AudioController, AudioRequest, AudioSettingsStore, Axp2101Controller,
-    Es8311AudioController, SPI_DMA_TX_BYTES, SharedI2cBus, StripFramebuffer,
+    SPI_DMA_TX_BYTES, SharedI2cBus, StripFramebuffer, init_board_buses,
 };
 use crate::round_robin_select::{PollFirst2, unbiased_select_slice};
 use crate::state::State;
@@ -33,12 +31,8 @@ use embassy_sync::mutex::Mutex;
 use embassy_sync::signal::Signal;
 use esp_hal::clock::CpuClock;
 use esp_hal::{dma_rx_buffer, dma_tx_buffer};
-use esp_hal::gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull};
 use esp_hal::i2c::master::{Config as I2cConfig, I2c};
-use esp_hal::i2s::master::{Channels, DataFormat, I2s, TdmConfig};
 use esp_hal::rng::Rng;
-use esp_hal::spi::Mode;
-use esp_hal::spi::master::{Config as SpiConfig, Spi};
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
 use esp_println as _;
@@ -81,94 +75,42 @@ esp_bootloader_esp_idf::esp_app_desc!();
 #[esp_rtos::main]
 async fn main(spawner: Spawner) -> ! {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
-    let peripherals = assign_peripherals(esp_hal::init(config));
+    let (sys, bus_periph) = assign_peripherals(esp_hal::init(config)).into_parts();
 
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 65536);
 
-    let timg0 = TimerGroup::new(peripherals.timg0);
-    esp_rtos::start(timg0.timer0, peripherals.from_cpu_intr0);
-
+    let timg0 = TimerGroup::new(sys.timg0);
+    esp_rtos::start(timg0.timer0, sys.from_cpu_intr0);
     info!("Embassy initialized");
 
-    // 1. Power-cycle / reset the display via AXP2101 ALDO3 (3.3V), then switch I2C to async for touch
     let mut i2c = I2c::new(
-        peripherals.i2c0,
+        sys.i2c0,
         I2cConfig::default().with_frequency(Rate::from_khz(I2C_FREQ_KHZ)),
     )
     .unwrap()
-    .with_sda(peripherals.i2c_sda_pin)
-    .with_scl(peripherals.i2c_scl_pin);
+    .with_sda(sys.i2c_sda_pin)
+    .with_scl(sys.i2c_scl_pin);
 
-    let mut settings_store = AudioSettingsStore::init(peripherals.flash);
+    let mut settings_store = AudioSettingsStore::init(sys.flash);
     let initial_audio = settings_store.current();
 
     Axp2101Controller::reset_display_power(&mut i2c).await;
     let i2c_bus = I2C_BUS.init(Mutex::new(i2c.into_async()));
-    {
-        let mut i2c = i2c_bus.lock().await;
-        Es8311AudioController::init_codec(&mut i2c, initial_audio.volume).await;
-    }
 
-    // 2. Configure QSPI on SPI2 with DMA for the CO5300 AMOLED
     let spi_rx_buf = dma_rx_buffer!(64).unwrap();
     let spi_tx_buf = dma_tx_buffer!(SPI_DMA_TX_BYTES).unwrap();
-    let spi = Spi::new(
-        peripherals.spi2,
-        SpiConfig::default()
-            .with_frequency(Rate::from_mhz(DISPLAY_SPI_FREQ_MHZ))
-            .with_mode(Mode::_0),
-    )
-    .unwrap()
-    .with_sck(peripherals.lcd_sck_pin)
-    .with_cs(peripherals.lcd_cs_pin)
-    .with_sio0(peripherals.lcd_sio0_pin)
-    .with_sio1(peripherals.lcd_sio1_pin)
-    .with_sio2(peripherals.lcd_sio2_pin)
-    .with_sio3(peripherals.lcd_sio3_pin)
-    .with_dma(peripherals.dma_ch1)
-    .with_buffers(spi_rx_buf, spi_tx_buf)
-    .into_async();
-
-    // 3. Configure I2S0 TX for the ES8311 audio codec
-    let i2s = I2s::new(
-        peripherals.i2s0,
-        peripherals.dma_ch0,
-        TdmConfig::new_tdm_philips()
-            .with_sample_rate(Rate::from_hz(AUDIO_SAMPLE_RATE_HZ))
-            .with_data_format(DataFormat::Data16Channel16)
-            .with_channels(Channels::STEREO),
-    )
-    .unwrap()
-    .with_mclk(peripherals.i2s_mclk_pin);
-    let i2s_tx = i2s
-        .i2s_tx
-        .with_bclk(peripherals.i2s_bclk_pin)
-        .with_ws(peripherals.i2s_ws_pin)
-        .with_dout(peripherals.i2s_dout_pin)
-        .build();
     let audio_tx_buf = dma_tx_buffer!(AUDIO_BUF_BYTES).unwrap();
-
-    let tp_rst = Output::new(peripherals.tp_rst_pin, Level::High, OutputConfig::default());
-    let tp_int = Input::new(
-        peripherals.tp_int_pin,
-        InputConfig::default().with_pull(Pull::Up),
-    );
-    let key_btn = Input::new(
-        peripherals.key_btn_pin,
-        InputConfig::default().with_pull(Pull::Up),
-    );
-    let boot_btn = Input::new(
-        peripherals.boot_btn_pin,
-        InputConfig::default().with_pull(Pull::Up),
-    );
+    let buses = init_board_buses(bus_periph, spi_rx_buf, spi_tx_buf);
 
     let audio_controller = AudioController(&AUDIO_SIGNAL);
     let fb = STRIP_FB.init(StripFramebuffer::new());
-    spawner.spawn(display_manager(spi, fb, &DISPLAY_SIGNAL).unwrap());
-    spawner.spawn(touch_manager(i2c_bus, tp_rst, tp_int, MESSAGE_CHANNEL.sender()).unwrap());
+    spawner.spawn(display_manager(buses.spi, fb, &DISPLAY_SIGNAL).unwrap());
+    spawner.spawn(
+        touch_manager(i2c_bus, buses.tp_rst, buses.tp_int, MESSAGE_CHANNEL.sender()).unwrap(),
+    );
     spawner.spawn(
         audio_manager(
-            i2s_tx,
+            buses.i2s_tx,
             audio_tx_buf,
             i2c_bus,
             initial_audio.volume,
@@ -176,12 +118,24 @@ async fn main(spawner: Spawner) -> ! {
         )
         .unwrap(),
     );
-    spawner.spawn(button_manager(key_btn, ButtonEvent::SoundToggle, MESSAGE_CHANNEL.sender()).unwrap());
-    spawner.spawn(button_manager(boot_btn, ButtonEvent::VolumeCycle, MESSAGE_CHANNEL.sender()).unwrap());
-
+    spawner.spawn(
+        button_manager(
+            buses.key_btn,
+            ButtonEvent::SoundToggle,
+            MESSAGE_CHANNEL.sender(),
+        )
+        .unwrap(),
+    );
+    spawner.spawn(
+        button_manager(
+            buses.boot_btn,
+            ButtonEvent::VolumeCycle,
+            MESSAGE_CHANNEL.sender(),
+        )
+        .unwrap(),
+    );
     spawner.spawn(imu_manager(i2c_bus, MESSAGE_CHANNEL.sender()).unwrap());
     spawner.spawn(battery_monitor(i2c_bus, MESSAGE_CHANNEL.sender()).unwrap());
-
     info!("Tasks spawned");
 
     let rng = Rng::new();

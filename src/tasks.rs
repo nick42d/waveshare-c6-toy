@@ -290,6 +290,10 @@ pub async fn audio_manager(
     audio_signal: &'static Signal<CriticalSectionRawMutex, AudioRequest>,
 ) {
     let mut audio = Es8311AudioController::new(i2s_tx, tx_buf);
+    {
+        let mut i2c = i2c_bus.lock().await;
+        Es8311AudioController::init_codec(&mut i2c, initial_volume).await;
+    }
     let mut last_volume = initial_volume;
     let mut muted = true;
     info!("Audio manager started");
