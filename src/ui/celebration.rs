@@ -1,6 +1,6 @@
 use crate::config_consts::{
-    BACKGROUND_COLOUR, BUBBLE_RIM_COLOUR, CELEBRATION_TEXT_COLOUR, CONFETTI_COLOURS, DISPLAY_W,
-    HEADER_ACCENT_COLOUR, HEADER_BG_COLOUR, HEADER_TEXT_COLOUR,
+    BACKGROUND_COLOUR, BUBBLE_RIM_COLOUR, CELEBRATION_TEXT_COLOUR, CONFETTI_COLOURS, DISPLAY_H,
+    DISPLAY_W, HEADER_ACCENT_COLOUR, HEADER_BG_COLOUR, HEADER_TEXT_COLOUR,
 };
 use core::fmt::Write;
 use embedded_graphics::{
@@ -18,6 +18,12 @@ const CARD_H: u32 = 288;
 const CARD_INSET: i32 = 6;
 const CARD_OUTER_RADIUS: u32 = 18;
 const CARD_INNER_RADIUS: u32 = 14;
+const CARD_SHADOW_COLOUR: Rgb565 = Rgb565::BLACK;
+const CARD_SHADOW_BASE_Y: i32 = 4;
+const CARD_SHADOW_PX_PER_STEP: i32 = 2;
+const CARD_PARALLAX_PX_PER_STEP: i32 = 1;
+const CONFETTI_DEPTH_LAYERS: i32 = 3;
+const CONFETTI_TILT_PX_PER_STEP: i32 = 5;
 const TITLE_Y: i32 = 140;
 const LAST_TIME_Y: i32 = 182;
 const BEST_TIME_Y: i32 = 212;
@@ -32,6 +38,8 @@ pub struct CelebrationScreen {
     pub last_clear_ms: Option<u32>,
     pub best_clear_ms: Option<u32>,
     pub is_new_best: bool,
+    pub tilt_x: i8,
+    pub tilt_y: i8,
 }
 
 fn draw_centered_line<D>(text: &str, pos: Point, colour: Rgb565, display: &mut D)
@@ -52,7 +60,7 @@ fn format_duration_line(buf: &mut heapless::String<28>, label: &str, ms: u32) {
     core::write!(buf, "{label}: {secs}.{hundredths:02}s").unwrap();
 }
 
-fn draw_confetti<D>(display: &mut D)
+fn draw_confetti<D>(tilt_x: i8, tilt_y: i8, display: &mut D)
 where
     D: DrawTarget<Color = Rgb565>,
     D::Error: core::fmt::Debug,
@@ -76,14 +84,19 @@ where
         (430, 422, 9),
     ];
     for (idx, &(x, y, size)) in SPOTS.iter().enumerate() {
+        let depth = (idx as i32 % CONFETTI_DEPTH_LAYERS) + 1;
+        let px = (x - i32::from(tilt_x) * depth * CONFETTI_TILT_PX_PER_STEP)
+            .rem_euclid(i32::from(DISPLAY_W));
+        let py = (y - i32::from(tilt_y) * depth * CONFETTI_TILT_PX_PER_STEP)
+            .rem_euclid(i32::from(DISPLAY_H));
         let colour = CONFETTI_COLOURS[idx % CONFETTI_COLOURS.len()];
         if idx % 2 == 0 {
-            Circle::with_center(Point::new(x, y), size)
+            Circle::with_center(Point::new(px, py), size)
                 .into_styled(PrimitiveStyle::with_fill(colour))
                 .draw(display)
                 .unwrap();
         } else {
-            Rectangle::with_center(Point::new(x, y), Size::new(size + 3, size))
+            Rectangle::with_center(Point::new(px, py), Size::new(size + 3, size))
                 .into_styled(PrimitiveStyle::with_fill(colour))
                 .draw(display)
                 .unwrap();
@@ -91,12 +104,24 @@ where
     }
 }
 
-fn draw_all_popped_card<D>(display: &mut D)
+fn draw_all_popped_card<D>(card_offset: Point, shadow_offset: Point, display: &mut D)
 where
     D: DrawTarget<Color = Rgb565>,
     D::Error: core::fmt::Debug,
 {
-    let outer = Rectangle::new(Point::new(CARD_X, CARD_Y), Size::new(CARD_W, CARD_H));
+    let shadow = Rectangle::new(
+        Point::new(CARD_X, CARD_Y) + shadow_offset,
+        Size::new(CARD_W, CARD_H),
+    );
+    RoundedRectangle::with_equal_corners(shadow, Size::new(CARD_OUTER_RADIUS, CARD_OUTER_RADIUS))
+        .into_styled(PrimitiveStyle::with_fill(CARD_SHADOW_COLOUR))
+        .draw(display)
+        .unwrap();
+
+    let outer = Rectangle::new(
+        Point::new(CARD_X, CARD_Y) + card_offset,
+        Size::new(CARD_W, CARD_H),
+    );
     let outer_style = PrimitiveStyleBuilder::new()
         .fill_color(HEADER_BG_COLOUR)
         .stroke_color(BUBBLE_RIM_COLOUR)
@@ -108,7 +133,7 @@ where
         .unwrap();
 
     let inner = Rectangle::new(
-        Point::new(CARD_X + CARD_INSET, CARD_Y + CARD_INSET),
+        Point::new(CARD_X + CARD_INSET, CARD_Y + CARD_INSET) + card_offset,
         Size::new(
             CARD_W - (CARD_INSET as u32) * 2,
             CARD_H - (CARD_INSET as u32) * 2,
@@ -126,15 +151,24 @@ impl CelebrationScreen {
         D: DrawTarget<Color = Rgb565>,
         D::Error: core::fmt::Debug,
     {
+        let card_offset = Point::new(
+            i32::from(self.tilt_x) * CARD_PARALLAX_PX_PER_STEP,
+            i32::from(self.tilt_y) * CARD_PARALLAX_PX_PER_STEP,
+        );
+        let shadow_offset = Point::new(
+            -i32::from(self.tilt_x) * CARD_SHADOW_PX_PER_STEP,
+            -i32::from(self.tilt_y) * CARD_SHADOW_PX_PER_STEP + CARD_SHADOW_BASE_Y,
+        );
+
         display.clear(BACKGROUND_COLOUR).unwrap();
-        draw_confetti(display);
-        draw_all_popped_card(display);
+        draw_confetti(self.tilt_x, self.tilt_y, display);
+        draw_all_popped_card(card_offset, shadow_offset, display);
 
         let cx = DISPLAY_W as i32 / 2;
 
         draw_centered_line(
             "ALL POPPED!",
-            Point::new(cx, TITLE_Y),
+            Point::new(cx, TITLE_Y) + card_offset,
             CELEBRATION_TEXT_COLOUR,
             display,
         );
@@ -144,7 +178,7 @@ impl CelebrationScreen {
             format_duration_line(&mut line_buf, "Time", ms);
             draw_centered_line(
                 &line_buf,
-                Point::new(cx, LAST_TIME_Y),
+                Point::new(cx, LAST_TIME_Y) + card_offset,
                 HEADER_TEXT_COLOUR,
                 display,
             );
@@ -157,13 +191,18 @@ impl CelebrationScreen {
             } else {
                 HEADER_ACCENT_COLOUR
             };
-            draw_centered_line(&line_buf, Point::new(cx, BEST_TIME_Y), best_colour, display);
+            draw_centered_line(
+                &line_buf,
+                Point::new(cx, BEST_TIME_Y) + card_offset,
+                best_colour,
+                display,
+            );
         }
 
         if self.is_new_best {
             draw_centered_line(
                 "NEW BEST!",
-                Point::new(cx, NEW_BEST_Y),
+                Point::new(cx, NEW_BEST_Y) + card_offset,
                 CELEBRATION_TEXT_COLOUR,
                 display,
             );
@@ -177,11 +216,16 @@ impl CelebrationScreen {
             self.total_popped
         )
         .unwrap();
-        draw_centered_line(&line_buf, Point::new(cx, TOTALS_Y), HEADER_TEXT_COLOUR, display);
+        draw_centered_line(
+            &line_buf,
+            Point::new(cx, TOTALS_Y) + card_offset,
+            HEADER_TEXT_COLOUR,
+            display,
+        );
 
         draw_centered_line(
             "Shake to reset",
-            Point::new(cx, PROMPT_Y),
+            Point::new(cx, PROMPT_Y) + card_offset,
             HEADER_ACCENT_COLOUR,
             display,
         );

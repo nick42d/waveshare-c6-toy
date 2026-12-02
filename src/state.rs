@@ -221,6 +221,8 @@ impl State {
                 last_clear_ms: self.round.last_clear_ms,
                 best_clear_ms: self.round.best_clear_ms,
                 is_new_best: self.round.is_new_best,
+                tilt_x: self.tilt_x,
+                tilt_y: self.tilt_y,
             }),
         }
     }
