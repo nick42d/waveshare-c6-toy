@@ -7,7 +7,7 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
-use crate::bubble_wrap_ui::DisplayState;
+use crate::ui::DisplayState;
 use crate::config_consts::{
     AUDIO_SAMPLE_RATE_HZ, DISPLAY_SPI_FREQ_MHZ, I2C_FREQ_KHZ, assign_peripherals,
 };
@@ -44,13 +44,13 @@ use esp_hal::timer::timg::TimerGroup;
 use esp_println as _;
 use static_cell::StaticCell;
 
-mod bubble_wrap_ui;
 mod config_consts;
 mod grid;
 mod hardware_controllers;
 mod round_robin_select;
 mod state;
 mod tasks;
+mod ui;
 mod utils;
 
 const MESSAGE_CHANNEL_SIZE: usize = 32;

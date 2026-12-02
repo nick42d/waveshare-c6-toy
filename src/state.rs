@@ -1,5 +1,5 @@
 use crate::{
-    bubble_wrap_ui::DisplayState,
+    ui::DisplayState,
     config_consts::{
         COMBO_WINDOW, FULL_CELL_SIZE, FULL_GRID_COLS, FULL_GRID_ROWS, FULL_ROW_STEP,
         MAX_ACTIVE_POPS, MAX_BUBBLES, MAX_COMBO,

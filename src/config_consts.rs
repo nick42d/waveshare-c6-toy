@@ -36,6 +36,7 @@ pub const POP_ANIM_STEP_DUR: Duration = Duration::from_millis(75);
 pub const RESET_WAVE_STEP_DUR: Duration = Duration::from_millis(45);
 pub const COMBO_WINDOW: Duration = Duration::from_millis(450);
 pub const MAX_COMBO: u8 = 12;
+pub const BATTERY_LOW_THRESHOLD_PCT: u8 = 20;
 pub const DISPLAY_BRIGHTNESS_ON: u8 = 0xFF;
 pub const DISPLAY_MIN_FRAME_INTERVAL: Duration = Duration::from_millis(33);
 pub const TOUCH_POLL_INTERVAL: Duration = Duration::from_millis(20);

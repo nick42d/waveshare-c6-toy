@@ -1,4 +1,4 @@
-use crate::bubble_wrap_ui::{DisplayState, draw, draw_header, draw_playfield, header_rect};
+use crate::ui::{DisplayState, HeaderBar, draw, draw_playfield, header_rect};
 use crate::grid::{BubbleVisual, bubble_bounds_rect, playfield_rect};
 use crate::config_consts::{
     BATTERY_POLL_INTERVAL, BUTTON_DEBOUNCE_DUR, DISPLAY_MIN_FRAME_INTERVAL, DISPLAY_W,
@@ -105,14 +105,14 @@ async fn render_frame(
             {
                 display
                     .draw_region(header_rect(), |target| {
-                        draw_header(
-                            *popped_count,
-                            *playable_count,
-                            *sheets_popped,
-                            *sound_enabled,
-                            *battery,
-                            target,
-                        );
+                        HeaderBar {
+                            popped_count: *popped_count,
+                            playable_count: *playable_count,
+                            sheets_popped: *sheets_popped,
+                            sound_enabled: *sound_enabled,
+                            battery: *battery,
+                        }
+                        .draw(target);
                     })
                     .await;
             }
