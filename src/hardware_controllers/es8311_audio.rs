@@ -98,7 +98,7 @@ impl<'a> Es8311AudioController<'a> {
             (0x0E, 0x02), // Enable analog PGA / DAC ref
             (0x12, 0x00), // Enable DAC
             (0x13, 0x10), // Route DAC to output driver
-            (0x31, 0x00), // Unmute DAC
+            (0x31, 0x60), // Mute DAC while idle (DAC_DSMMUTE | DAC_DEMMUTE)
             (0x32, initial_volume.dac_register()), // DAC volume
         ];
 
@@ -109,6 +109,14 @@ impl<'a> Es8311AudioController<'a> {
             }
         }
         info!("ES8311 audio codec initialized");
+    }
+
+    /// Mute or unmute the ES8311 DAC over async I2C (`0x60` = muted, `0x00` = unmuted).
+    pub async fn set_muted(i2c: &mut I2c<'_, esp_hal::Async>, muted: bool) {
+        let val = if muted { 0x60 } else { 0x00 };
+        if let Err(e) = i2c.write_async(ES8311_ADDR, &[0x31, val]).await {
+            warn!("ES8311 I2C mute write failed: {}", e);
+        }
     }
 
     /// Update the ES8311 DAC volume register over async I2C.

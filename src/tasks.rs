@@ -316,12 +316,19 @@ pub async fn audio_manager(
     info!("Audio manager started");
     loop {
         let req = audio_signal.wait().await;
-        if req.volume != last_volume {
+        {
             let mut i2c = i2c_bus.lock().await;
-            Es8311AudioController::set_volume(&mut i2c, req.volume).await;
-            last_volume = req.volume;
+            if req.volume != last_volume {
+                Es8311AudioController::set_volume(&mut i2c, req.volume).await;
+                last_volume = req.volume;
+            }
+            Es8311AudioController::set_muted(&mut i2c, false).await;
         }
         audio.play(req.effect).await;
+        {
+            let mut i2c = i2c_bus.lock().await;
+            Es8311AudioController::set_muted(&mut i2c, true).await;
+        }
     }
 }
 
@@ -353,6 +360,7 @@ pub async fn imu_manager(
     let mut last_dx = quantize_tilt(initial_accel.0, 0);
     let mut last_dy = quantize_tilt(initial_accel.1, 0);
     let mut last_tilt_sent = embassy_time::Instant::now();
+    let mut shake_cooldown_until = embassy_time::Instant::MIN;
 
     loop {
         Timer::after(SHAKE_POLL_INTERVAL).await;
@@ -362,9 +370,12 @@ pub async fn imu_manager(
         };
         match sample {
             Ok((ax, ay, az)) if Qmi8658ImuController::is_shake(ax, ay, az) => {
-                info!("Shake detected! Resetting sheet");
-                tx.send(Event::Imu(ImuEvent::Shaken)).await;
-                Timer::after(SHAKE_COOLDOWN_DUR).await;
+                let now = embassy_time::Instant::now();
+                if now >= shake_cooldown_until {
+                    info!("Shake detected! Resetting sheet");
+                    tx.send(Event::Imu(ImuEvent::Shaken)).await;
+                    shake_cooldown_until = now + SHAKE_COOLDOWN_DUR;
+                }
             }
             Ok((ax, ay, _az)) => {
                 let (sx, sy) = map_accel_to_screen(ax, ay);

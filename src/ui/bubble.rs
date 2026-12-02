@@ -41,7 +41,9 @@ pub fn draw_bubble_at<D>(
         BubbleVisual::Unpopped => draw_bubble_unpopped(center, var, tilt_x, tilt_y, display),
         BubbleVisual::Popping(step) => draw_bubble_popping(center, var, step, display),
         BubbleVisual::Popped => draw_bubble_popped(center, var, display),
-        BubbleVisual::Inflating(step) => draw_bubble_inflating(center, step, tilt_x, tilt_y, display),
+        BubbleVisual::Inflating(step) => {
+            draw_bubble_inflating(center + var.jitter, step, tilt_x, tilt_y, display)
+        }
     }
 }
 
