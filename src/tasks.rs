@@ -18,7 +18,7 @@ use embassy_futures::select::{Either, select};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Sender;
 use embassy_sync::signal::Signal;
-use embassy_time::Timer;
+use embassy_time::{Duration, Timer};
 use esp_hal::dma::DmaTxBuf;
 use esp_hal::gpio::{Input, Output};
 use esp_hal::i2s::master::I2sTx;
@@ -362,6 +362,51 @@ pub async fn button_manager(
     }
 }
 
+/// Initialize the QMI8658 IMU, wait for its first settled accelerometer sample,
+/// and return `(screen_accel, quantized_tilt)` if the IMU is present.
+pub async fn init_imu(i2c_bus: &'static SharedI2cBus) -> Option<((i16, i16), (i8, i8))> {
+    let init_res = {
+        let mut i2c = i2c_bus.lock().await;
+        Qmi8658ImuController::init(&mut i2c).await
+    };
+    let id = match init_res {
+        Ok(id) => id,
+        Err(e) => {
+            warn!("QMI8658 IMU init failed (shake/tilt disabled): {}", e);
+            return None;
+        }
+    };
+    info!("QMI8658 IMU initialized (WHO_AM_I = {:#04x})", id);
+
+    // Wait for wakeup + 3/ODR digital filter settling (~27 ms at 125 Hz)
+    // and STATUS0 data-ready before taking the first sample.
+    Timer::after(Duration::from_millis(35)).await;
+    for _ in 0..10 {
+        let ready = {
+            let mut i2c = i2c_bus.lock().await;
+            Qmi8658ImuController::is_accel_ready(&mut i2c).await
+        };
+        if matches!(ready, Ok(true) | Err(_)) {
+            break;
+        }
+        Timer::after(Duration::from_millis(5)).await;
+    }
+
+    let sample = {
+        let mut i2c = i2c_bus.lock().await;
+        Qmi8658ImuController::read_accel(&mut i2c).await
+    };
+    let accel = match sample {
+        Ok((ax, ay, _az)) => map_accel_to_screen(ax, ay),
+        Err(e) => {
+            warn!("QMI8658 initial read error: {}", e);
+            (0, 0)
+        }
+    };
+    let tilt = (quantize_tilt(accel.0, 0), quantize_tilt(accel.1, 0));
+    Some((accel, tilt))
+}
+
 #[embassy_executor::task]
 pub async fn imu_manager(
     i2c_bus: &'static SharedI2cBus,
@@ -418,11 +463,11 @@ pub async fn imu_manager(
 
 /// Maps QMI8658 raw `(ax, ay)` (rotated 90° relative to display) so `(sx, sy)`
 /// points uphill toward overhead light in screen coordinates.
-pub const fn map_accel_to_screen(ax: i16, ay: i16) -> (i16, i16) {
+const fn map_accel_to_screen(ax: i16, ay: i16) -> (i16, i16) {
     (-ay, ax)
 }
 
-pub fn quantize_tilt(accel_lsb: i16, prev_step: i8) -> i8 {
+fn quantize_tilt(accel_lsb: i16, prev_step: i8) -> i8 {
     let raw_step = (accel_lsb / TILT_STEP_LSB).clamp(-TILT_MAX_STEPS, TILT_MAX_STEPS) as i8;
     if raw_step == prev_step {
         return prev_step;
