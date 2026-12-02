@@ -1,6 +1,6 @@
 use crate::bubble_wrap_ui::{
-    BubbleVisual, DisplayState, bubble_cell_rect, draw, draw_header, draw_playfield, header_rect,
-    playfield_rect,
+    BubbleVisual, DisplayState, bubble_bounds_rect, draw, draw_header, draw_playfield,
+    header_rect, playfield_rect,
 };
 use crate::config_consts::{
     BATTERY_POLL_INTERVAL, BUTTON_DEBOUNCE_DUR, DISPLAY_W, SHAKE_COOLDOWN_DUR, SHAKE_POLL_INTERVAL,
@@ -36,8 +36,14 @@ pub async fn display_manager(
     let mut last_drawn: Option<alloc::boxed::Box<DisplayState>> = None;
 
     loop {
-        let next_frame = DISPLAY_SIGNAL.wait().await;
-        render_frame(&mut display, last_drawn.as_deref(), &next_frame).await;
+        let mut next_frame = DISPLAY_SIGNAL.wait().await;
+        if let Some((rt_x, rt_y)) =
+            render_frame(&mut display, last_drawn.as_deref(), &next_frame).await
+            && let DisplayState::Playing { tilt_x, tilt_y, .. } = &mut *next_frame
+        {
+            *tilt_x = rt_x;
+            *tilt_y = rt_y;
+        }
         last_drawn = Some(next_frame);
     }
 }
@@ -46,7 +52,7 @@ async fn render_frame(
     display: &mut Co5300DisplayController<'_>,
     last_drawn: Option<&DisplayState>,
     next_frame: &DisplayState,
-) {
+) -> Option<(i8, i8)> {
     match (last_drawn, next_frame) {
         (
             Some(DisplayState::Playing {
@@ -112,17 +118,25 @@ async fn render_frame(
                         );
                     })
                     .await;
+                None
             } else {
+                let render_tx = if tilt_changed { *prev_tilt_x } else { *tilt_x };
+                let render_ty = if tilt_changed { *prev_tilt_y } else { *tilt_y };
                 render_changed_bubbles(
                     display,
                     *crop,
                     prev_bubbles,
                     bubbles,
                     *sheet_gen,
-                    *tilt_x,
-                    *tilt_y,
+                    render_tx,
+                    render_ty,
                 )
                 .await;
+                if tilt_changed {
+                    Some((*prev_tilt_x, *prev_tilt_y))
+                } else {
+                    None
+                }
             }
         }
         _ => {
@@ -132,6 +146,7 @@ async fn render_frame(
                     draw(next_frame, clip, target);
                 })
                 .await;
+            None
         }
     }
 }
@@ -151,12 +166,12 @@ async fn render_changed_bubbles(
     for (i, (prev, curr)) in prev_bubbles.iter().zip(bubbles.iter()).enumerate() {
         if prev != curr {
             changed_count += 1;
-            let cell = bubble_cell_rect(crop, i);
-            min_y = min_y.min(cell.top_left.y);
-            max_y = max_y.max(cell.top_left.y + cell.size.height as i32 - 1);
+            let bounds = bubble_bounds_rect(crop, i);
+            min_y = min_y.min(bounds.top_left.y);
+            max_y = max_y.max(bounds.top_left.y + bounds.size.height as i32 - 1);
         }
     }
-    if changed_count > 2 {
+    if changed_count > 0 {
         let band = embedded_graphics::primitives::Rectangle::new(
             embedded_graphics::prelude::Point::new(0, min_y),
             embedded_graphics::prelude::Size::new(
@@ -171,22 +186,6 @@ async fn render_changed_bubbles(
                 draw_playfield(crop, bubbles, sheet_gen, tilt_x, tilt_y, clip, target);
             })
             .await;
-    } else if changed_count > 0 {
-        for (i, (prev, curr)) in prev_bubbles.iter().zip(bubbles.iter()).enumerate() {
-            if prev != curr {
-                let cell = bubble_cell_rect(crop, i).intersection(&playfield_rect());
-                let padded = embedded_graphics::primitives::Rectangle::new(
-                    cell.top_left - embedded_graphics::prelude::Point::new(2, 2),
-                    cell.size + embedded_graphics::prelude::Size::new(4, 4),
-                );
-                display
-                    .draw_region(cell, |target| {
-                        let clip = padded.intersection(&target.strip_rect());
-                        draw_playfield(crop, bubbles, sheet_gen, tilt_x, tilt_y, clip, target);
-                    })
-                    .await;
-            }
-        }
     }
 }
 

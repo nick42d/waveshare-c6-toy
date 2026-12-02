@@ -77,11 +77,8 @@ pub const fn bubble_center(crop: CropOffset, index: usize) -> Point {
     Point::new(cx, cy)
 }
 
-pub const fn bubble_cell_rect(crop: CropOffset, index: usize) -> Rectangle {
-    Rectangle::with_center(
-        bubble_center(crop, index),
-        Size::new(FULL_CELL_SIZE as u32, FULL_CELL_SIZE as u32),
-    )
+pub const fn bubble_bounds_rect(crop: CropOffset, index: usize) -> Rectangle {
+    Rectangle::with_center(bubble_center(crop, index), Size::new(84, 84))
 }
 
 pub const fn is_bubble_playable(crop: CropOffset, index: usize) -> bool {
@@ -382,7 +379,7 @@ pub fn draw_playfield<D>(
         .draw(display)
         .unwrap();
     for (i, visual) in bubbles.iter().enumerate() {
-        if rects_overlap(bubble_cell_rect(crop, i), pf_clip) {
+        if rects_overlap(bubble_bounds_rect(crop, i), pf_clip) {
             draw_bubble_at(
                 bubble_center(crop, i),
                 crinkle_seed(sheet_gen, i),

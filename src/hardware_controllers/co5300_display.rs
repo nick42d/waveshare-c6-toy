@@ -12,7 +12,7 @@ use embedded_graphics::{
 };
 use esp_hal::spi::master::{Address, Command, DataMode, SpiDma};
 
-pub const STRIP_H: usize = 32;
+pub const STRIP_H: usize = 120;
 pub const DISPLAY_W_USIZE: usize = DISPLAY_W as usize;
 pub const STRIP_BYTES: usize = DISPLAY_W_USIZE * STRIP_H * 2;
 pub const SPI_DMA_TX_BYTES: usize = 16_384;
@@ -227,12 +227,37 @@ impl<'a> Co5300DisplayController<'a> {
             return;
         }
 
-        // Sub-region path: pack contiguous rows into stage_buf and flush via DMA.
+        self.flush_subregion_staged(x0, x1, local_y0, local_y1).await;
+    }
+
+    async fn flush_subregion_staged(
+        &mut self,
+        x0: u16,
+        x1: u16,
+        local_y0: usize,
+        local_y1: usize,
+    ) {
         let mut stage_len = 0usize;
         let mut first = true;
         for local_y in local_y0..=local_y1 {
             let row_start = (local_y * DISPLAY_W_USIZE + x0 as usize) * 2;
             let row_end = (local_y * DISPLAY_W_USIZE + x1 as usize + 1) * 2;
+            let row_bytes = row_end - row_start;
+            if stage_len > 0 && stage_len + row_bytes > STAGE_BUF_BYTES {
+                let ram_cmd: u32 = if first { 0x2C } else { 0x3C };
+                first = false;
+                self.spi
+                    .half_duplex_write_async(
+                        DataMode::Quad,
+                        Command::_8Bit(0x32, DataMode::Single),
+                        Address::_24Bit(ram_cmd << 8, DataMode::Single),
+                        0,
+                        &self.stage_buf[..stage_len],
+                    )
+                    .await
+                    .unwrap();
+                stage_len = 0;
+            }
             let mut cursor = row_start;
             while cursor < row_end {
                 let take = (STAGE_BUF_BYTES - stage_len).min(row_end - cursor);
