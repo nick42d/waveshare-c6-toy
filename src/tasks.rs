@@ -269,7 +269,6 @@ pub async fn touch_manager(
             Either::Second(())
         ) {
             active_mask = 0;
-            tx.send(Event::Touch(TouchEvent::Released)).await;
             continue;
         }
 
@@ -277,7 +276,9 @@ pub async fn touch_manager(
             Ok(points) if !points.is_empty() => {
                 let mut next_mask: u8 = 0;
                 for pt in &points {
-                    let bit = 1u8 << pt.track_id;
+                    let Some(bit) = 1u8.checked_shl(pt.track_id as u32) else {
+                        continue;
+                    };
                     if active_mask & bit == 0 {
                         tx.send(Event::Touch(TouchEvent::Point { x: pt.x, y: pt.y }))
                             .await;
@@ -287,17 +288,11 @@ pub async fn touch_manager(
                 active_mask = next_mask;
             }
             Ok(_) => {
-                if active_mask != 0 {
-                    active_mask = 0;
-                    tx.send(Event::Touch(TouchEvent::Released)).await;
-                }
+                active_mask = 0;
             }
             Err(e) => {
                 warn!("CST9220 I2C read error: {}", e);
-                if active_mask != 0 {
-                    active_mask = 0;
-                    tx.send(Event::Touch(TouchEvent::Released)).await;
-                }
+                active_mask = 0;
             }
         }
     }
@@ -313,21 +308,26 @@ pub async fn audio_manager(
 ) {
     let mut audio = Es8311AudioController::new(i2s_tx, tx_buf);
     let mut last_volume = initial_volume;
+    let mut muted = true;
     info!("Audio manager started");
     loop {
         let req = audio_signal.wait().await;
-        {
+        if req.volume != last_volume || muted {
             let mut i2c = i2c_bus.lock().await;
             if req.volume != last_volume {
                 Es8311AudioController::set_volume(&mut i2c, req.volume).await;
                 last_volume = req.volume;
             }
-            Es8311AudioController::set_muted(&mut i2c, false).await;
+            if muted {
+                Es8311AudioController::set_muted(&mut i2c, false).await;
+                muted = false;
+            }
         }
         audio.play(req.effect).await;
-        {
+        if !audio_signal.signaled() {
             let mut i2c = i2c_bus.lock().await;
             Es8311AudioController::set_muted(&mut i2c, true).await;
+            muted = true;
         }
     }
 }

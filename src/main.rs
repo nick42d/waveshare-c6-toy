@@ -193,7 +193,7 @@ async fn main(spawner: Spawner) -> ! {
                     let mut i2c = i2c_bus.lock().await;
                     Qmi8658ImuController::is_accel_ready(&mut i2c).await
                 };
-                if matches!(ready, Ok(true)) {
+                if matches!(ready, Ok(true) | Err(_)) {
                     break;
                 }
                 Timer::after(Duration::from_millis(5)).await;

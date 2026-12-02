@@ -160,6 +160,7 @@ impl<'d> AudioSettingsStore<'d> {
         let record = encode_record(settings);
         if let Err(e) = NorFlash::write(&mut self.flash, offset, &record) {
             warn!("Flash write error saving audio settings: {:?}", e);
+            self.next_slot = SLOTS_PER_SECTOR;
             self.current = settings;
             return;
         }

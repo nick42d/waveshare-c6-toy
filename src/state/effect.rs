@@ -64,7 +64,6 @@ pub enum Event {
 #[derive(Copy, Clone, Debug, defmt::Format)]
 pub enum TouchEvent {
     Point { x: u16, y: u16 },
-    Released,
 }
 
 #[derive(Copy, Clone, Debug, defmt::Format)]
@@ -129,7 +128,6 @@ impl Effect<&mut State> for Event {
                 (None, None)
             }
             Event::Touch(TouchEvent::Point { x, y }) => resolve_touch_point(x, y, state),
-            Event::Touch(TouchEvent::Released) => (None, None),
             Event::BatteryMonitorUpdate(info) => {
                 state.battery = Some(info);
                 (None, None)
