@@ -185,7 +185,19 @@ async fn main(spawner: Spawner) -> ! {
     let initial_tilt = match imu_init {
         Ok(id) => {
             info!("QMI8658 IMU initialized (WHO_AM_I = {:#04x})", id);
-            Timer::after(Duration::from_millis(12)).await;
+            // Wait for QMI8658 wakeup + 3/ODR digital filter settling (~27 ms at 125 Hz)
+            // and STATUS0 data-ready before taking the first tilt sample.
+            Timer::after(Duration::from_millis(35)).await;
+            for _ in 0..10 {
+                let ready = {
+                    let mut i2c = i2c_bus.lock().await;
+                    Qmi8658ImuController::is_accel_ready(&mut i2c).await
+                };
+                if matches!(ready, Ok(true)) {
+                    break;
+                }
+                Timer::after(Duration::from_millis(5)).await;
+            }
             let sample = {
                 let mut i2c = i2c_bus.lock().await;
                 Qmi8658ImuController::read_accel(&mut i2c).await

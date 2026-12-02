@@ -5,6 +5,7 @@ const REG_WHO_AM_I: u8 = 0x00;
 const REG_CTRL1: u8 = 0x02;
 const REG_CTRL2: u8 = 0x03;
 const REG_CTRL7: u8 = 0x08;
+const REG_STATUS0: u8 = 0x2E;
 const REG_AX_L: u8 = 0x35;
 
 pub struct Qmi8658ImuController;
@@ -22,6 +23,14 @@ impl Qmi8658ImuController {
         // Enable accelerometer only
         i2c.write_async(QMI8658_ADDR, &[REG_CTRL7, 0x01]).await?;
         Ok(who_am_i[0])
+    }
+
+    /// Check `STATUS0` data-ready bit for accelerometer output.
+    pub async fn is_accel_ready(i2c: &mut I2c<'_, esp_hal::Async>) -> Result<bool, I2cError> {
+        let mut status = [0u8; 1];
+        i2c.write_read_async(QMI8658_ADDR, &[REG_STATUS0], &mut status)
+            .await?;
+        Ok((status[0] & 0x01) != 0)
     }
 
     /// Burst-read raw 16-bit (ax, ay, az) accelerometer samples.
