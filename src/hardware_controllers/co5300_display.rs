@@ -1,4 +1,5 @@
 use crate::config_consts::{DISPLAY_BRIGHTNESS_ON, DISPLAY_H, DISPLAY_W};
+use co5300_registers::{Command as CoCommand, QspiInstruction, qspi_address};
 use core::convert::Infallible;
 use embassy_time::{Duration, Timer};
 use embedded_graphics::{
@@ -20,7 +21,7 @@ pub const SPI_DMA_TX_BYTES: usize = 16_384;
 pub type StripFramebuffer =
     Framebuffer<Rgb565, RawU16, BigEndian, DISPLAY_W_USIZE, STRIP_H, STRIP_BYTES>;
 
-/// DrawTarget adapter that maps 480x480 screen coordinates into a 480x32 strip
+/// DrawTarget adapter that maps 480x480 screen coordinates into a 480x120 strip
 /// framebuffer so `embedded-graphics` can render without allocating 460 KB of
 /// SRAM.
 pub struct StripDrawTarget<'a> {
@@ -109,12 +110,12 @@ impl<'a> Co5300DisplayController<'a> {
     }
 
     /// Send a 1-line QSPI command + optional parameters to the CO5300.
-    async fn cmd(&mut self, cmd: u8, data: &[u8]) {
+    async fn cmd(&mut self, cmd: CoCommand, data: &[u8]) {
         self.spi
             .half_duplex_write_async(
                 DataMode::Single,
-                Command::_8Bit(0x02, DataMode::Single),
-                Address::_24Bit((cmd as u32) << 8, DataMode::Single),
+                Command::_8Bit(QspiInstruction::Write as u16, DataMode::Single),
+                Address::_24Bit(qspi_address(cmd as u8), DataMode::Single),
                 0,
                 data,
             )
@@ -124,20 +125,20 @@ impl<'a> Co5300DisplayController<'a> {
 
     /// Run the minimal CO5300 AMOLED init sequence.
     pub async fn init(&mut self) {
-        self.cmd(0x11, &[]).await; // Sleep Out
+        self.cmd(CoCommand::SLPOUT, &[]).await;
         Timer::after(Duration::from_millis(120)).await;
-        self.cmd(0xFE, &[0x00]).await; // User command set
-        self.cmd(0xC4, &[0x80]).await; // Enable QSPI mode
-        self.cmd(0x3A, &[0x55]).await; // 16-bit RGB565
-        self.cmd(0x35, &[0x00]).await; // Tearing effect on
-        self.cmd(0x53, &[0x20]).await; // Enable brightness control
-        self.cmd(0x51, &[DISPLAY_BRIGHTNESS_ON]).await; // Max brightness
-        self.cmd(0x63, &[0xFF]).await; // Max HBM brightness
-        self.cmd(0x29, &[]).await; // Display On
+        self.cmd(CoCommand::PAGESEL, &[0x00]).await;
+        self.cmd(CoCommand::SETSPIMODE, &[0x80]).await; // Enable QSPI mode
+        self.cmd(CoCommand::COLMOD, &[0x55]).await; // 16-bit RGB565
+        self.cmd(CoCommand::TEON, &[0x00]).await; // Tearing effect on
+        self.cmd(CoCommand::WRCTRLD, &[0x20]).await; // Enable brightness control
+        self.cmd(CoCommand::WRDISBV, &[DISPLAY_BRIGHTNESS_ON]).await;
+        self.cmd(CoCommand::WRHBMDISBV, &[0xFF]).await;
+        self.cmd(CoCommand::DISPON, &[]).await;
         Timer::after(Duration::from_millis(20)).await;
     }
 
-    /// Render the entire 480x480 screen in 32px horizontal strips.
+    /// Render the entire 480x480 screen in `STRIP_H`-tall horizontal strips.
     pub async fn draw_full_screen(&mut self, mut draw_fn: impl FnMut(&mut StripDrawTarget<'_>)) {
         let full = Rectangle::new(Point::zero(), Size::new(DISPLAY_W as u32, DISPLAY_H as u32));
         self.draw_region(full, move |target| draw_fn(target)).await;
@@ -161,8 +162,8 @@ impl<'a> Co5300DisplayController<'a> {
         let y1 = (((clipped.top_left.y + clipped.size.height as i32 - 1) as u16) | 1)
             .min(DISPLAY_H - 1);
 
-        let mut strip_y = (y0 as i32) - (y0 as i32 % STRIP_H as i32);
-        while strip_y <= y1 as i32 {
+        let first_strip = (y0 as i32) - (y0 as i32 % STRIP_H as i32);
+        for strip_y in (first_strip..=y1 as i32).step_by(STRIP_H) {
             let strip_top = strip_y.max(y0 as i32) as u16;
             let strip_bot = (strip_y + STRIP_H as i32 - 1).min(y1 as i32) as u16;
 
@@ -172,40 +173,41 @@ impl<'a> Co5300DisplayController<'a> {
             }
 
             self.flush_strip_band(strip_top, strip_bot, strip_y).await;
-            strip_y += STRIP_H as i32;
         }
     }
 
     async fn flush_strip_band(&mut self, y0: u16, y1: u16, strip_y: i32) {
         let x1_b = (DISPLAY_W - 1).to_be_bytes();
-        self.cmd(0x2A, &[0, 0, x1_b[0], x1_b[1]]).await;
+        self.cmd(CoCommand::CASET, &[0, 0, x1_b[0], x1_b[1]]).await;
 
         let y0_b = y0.to_be_bytes();
         let y1_b = y1.to_be_bytes();
-        self.cmd(0x2B, &[y0_b[0], y0_b[1], y1_b[0], y1_b[1]]).await;
+        self.cmd(CoCommand::RASET, &[y0_b[0], y0_b[1], y1_b[0], y1_b[1]])
+            .await;
 
         let local_y0 = (y0 as i32 - strip_y) as usize;
         let local_y1 = (y1 as i32 - strip_y) as usize;
         let start = local_y0 * DISPLAY_W_USIZE * 2;
         let end = (local_y1 + 1) * DISPLAY_W_USIZE * 2;
-        let mut offset = start;
-        let mut first = true;
-        while offset < end {
-            let chunk_end = (offset + SPI_DMA_TX_BYTES).min(end);
-            // Copy slice bounds and call write_qspi_pixels without borrowing self twice.
-            let ram_cmd: u32 = if first { 0x2C } else { 0x3C };
-            first = false;
+        for (chunk_idx, chunk) in self.framebuffer.data()[start..end]
+            .chunks(SPI_DMA_TX_BYTES)
+            .enumerate()
+        {
+            let ram_cmd = if chunk_idx == 0 {
+                CoCommand::RAMWR
+            } else {
+                CoCommand::RAMWRC
+            };
             self.spi
                 .half_duplex_write_async(
                     DataMode::Quad,
-                    Command::_8Bit(0x32, DataMode::Single),
-                    Address::_24Bit(ram_cmd << 8, DataMode::Single),
+                    Command::_8Bit(QspiInstruction::QuadPixelWrite as u16, DataMode::Single),
+                    Address::_24Bit(qspi_address(ram_cmd as u8), DataMode::Single),
                     0,
-                    &self.framebuffer.data()[offset..chunk_end],
+                    chunk,
                 )
                 .await
                 .unwrap();
-            offset = chunk_end;
         }
     }
 }

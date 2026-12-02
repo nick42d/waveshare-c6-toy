@@ -31,11 +31,13 @@ embedded-graphics = "0.8.2"
 heapless         = "0.9.2"
 pin-project      = "1.1.11"
 effect-lite      = { version = "0.2.0", path = "../effect-lite/effect-lite" }
-fastrand         = { version = "2", default-features = false }
+fastrand         = { version = "=2.5.0", default-features = false }
 embassy-embedded-hal = { version = "0.6", features = ["defmt"] }
 embedded-hal-async   = "1.0"
-axp2101-dd           = { version = "0.3", features = ["defmt"] }
-cst92xx          = { version = "0.2", features = ["defmt"] }
+axp2101-dd           = { version = "=0.3.1", features = ["defmt"] }
+co5300-registers     = "=0.1.0"
+cst92xx          = { version = "=0.2.4", features = ["defmt"] }
+qmi8658a         = { version = "=0.1.2", features = ["async", "defmt"] }
 
 critical-section = "1.2.0"
 embedded-storage = "0.3"

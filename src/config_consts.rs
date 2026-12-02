@@ -9,8 +9,7 @@ use esp_hal::peripherals::{
     TIMG0,
 };
 
-// Hardware addresses and bus speeds
-pub const QMI8658_ADDR: u8 = 0x6B;
+// Display, I2C, and audio speeds
 pub const DISPLAY_W: u16 = 480;
 pub const DISPLAY_H: u16 = 480;
 pub const DISPLAY_SPI_FREQ_MHZ: u32 = 40;
