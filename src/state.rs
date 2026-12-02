@@ -93,6 +93,7 @@ pub struct State {
     pub reset_wave_row: Option<u8>,
     pub round: RoundStats,
     pub screen_shown: ScreenShown,
+    pub celebration_tick: u16,
     pub last_display_state: Option<alloc::boxed::Box<DisplayState>>,
 }
 
@@ -124,6 +125,7 @@ impl State {
             reset_wave_row: None,
             round: RoundStats::default(),
             screen_shown: ScreenShown::Playing,
+            celebration_tick: 0,
             last_display_state: None,
         }
     }
@@ -146,6 +148,7 @@ impl State {
         self.sheet_gen = self.sheet_gen.wrapping_add(1);
         self.round.reset_round();
         self.screen_shown = ScreenShown::Playing;
+        self.celebration_tick = 0;
     }
 
     pub fn set_sheet_layout(
@@ -236,6 +239,7 @@ impl State {
                 is_new_best: self.round.is_new_best,
                 tilt_x: self.tilt_x,
                 tilt_y: self.tilt_y,
+                anim_tick: self.celebration_tick,
             }),
         }
     }

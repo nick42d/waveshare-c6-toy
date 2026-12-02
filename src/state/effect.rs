@@ -1,5 +1,7 @@
 use crate::{
-    config_consts::{POP_ANIM_STEP_DUR, POP_ANIM_STEPS, RESET_WAVE_STEP_DUR},
+    config_consts::{
+        CELEBRATION_ANIM_TICK_DUR, POP_ANIM_STEP_DUR, POP_ANIM_STEPS, RESET_WAVE_STEP_DUR,
+    },
     grid::{BubbleVisual, hit_test_bubble},
     hardware_controllers::{AudioController, BatteryInfo, SoundEffect, VolumeLevel},
     state::{ActivePop, ScreenShown, State},
@@ -30,6 +32,9 @@ pub enum StartTimerEffect {
     ResetAnim {
         sheet_gen: u32,
     },
+    CelebrationTick {
+        sheet_gen: u32,
+    },
 }
 
 impl Effect<()> for StartTimerEffect {
@@ -47,6 +52,10 @@ impl Effect<()> for StartTimerEffect {
             StartTimerEffect::ResetAnim { sheet_gen } => timer_future_in(
                 Event::Timer(TimerEvent::ResetAnimStep { sheet_gen }),
                 RESET_WAVE_STEP_DUR,
+            ),
+            StartTimerEffect::CelebrationTick { sheet_gen } => timer_future_in(
+                Event::Timer(TimerEvent::CelebrationTick { sheet_gen }),
+                CELEBRATION_ANIM_TICK_DUR,
             ),
         }
     }
@@ -82,6 +91,7 @@ pub enum ImuEvent {
 pub enum TimerEvent {
     PopAnimStep { index: usize, started_at: Instant },
     ResetAnimStep { sheet_gen: u32 },
+    CelebrationTick { sheet_gen: u32 },
 }
 
 #[derive(Debug, Default, defmt::Format)]
@@ -164,6 +174,17 @@ impl Effect<&mut State> for Event {
                     .then_some(StartTimerEffect::ResetAnim { sheet_gen }),
                 ..ResolveEffects::none()
             },
+            Event::Timer(TimerEvent::CelebrationTick { sheet_gen }) => {
+                if state.screen_shown == ScreenShown::AllPopped && sheet_gen == state.sheet_gen {
+                    state.celebration_tick = state.celebration_tick.wrapping_add(1);
+                    ResolveEffects {
+                        timer: Some(StartTimerEffect::CelebrationTick { sheet_gen }),
+                        ..ResolveEffects::none()
+                    }
+                } else {
+                    ResolveEffects::none()
+                }
+            }
         }
     }
 }
@@ -244,10 +265,14 @@ fn resolve_pop_anim_step(index: usize, started_at: Instant, state: &mut State) -
     state.sheets_popped += 1;
     state.round.record_clear(Instant::now());
     state.screen_shown = ScreenShown::AllPopped;
+    state.celebration_tick = 0;
     ResolveEffects {
+        timer: Some(StartTimerEffect::CelebrationTick {
+            sheet_gen: state.sheet_gen,
+        }),
         sound: state
             .sound_enabled
             .then_some(PlaySound(SoundEffect::AllPopped, state.volume)),
-        ..ResolveEffects::none()
+        regenerate_sheet: false,
     }
 }

@@ -35,6 +35,7 @@ pub const POP_ANIM_STEP_DUR: Duration = Duration::from_millis(75);
 pub const INFLATE_SCALES_PCT: &[u32] = &[30, 44, 58, 72, 85, 95, 103, 100];
 pub const INFLATE_ANIM_STEPS: u8 = INFLATE_SCALES_PCT.len() as u8;
 pub const RESET_WAVE_STEP_DUR: Duration = Duration::from_millis(55);
+pub const CELEBRATION_ANIM_TICK_DUR: Duration = Duration::from_millis(60);
 pub const COMBO_WINDOW: Duration = Duration::from_millis(450);
 pub const MAX_COMBO: u8 = 12;
 pub const BATTERY_LOW_THRESHOLD_PCT: u8 = 20;
