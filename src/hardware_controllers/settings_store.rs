@@ -1,4 +1,5 @@
-use crate::hardware_controllers::VolumeLevel;
+pub use crate::audio_synth::AudioSettings;
+use crate::audio_synth::VolumeLevel;
 use defmt::{info, warn};
 use embedded_storage::nor_flash::{NorFlash, ReadNorFlash};
 use esp_bootloader_esp_idf::partitions::{
@@ -12,21 +13,6 @@ const MAGIC_1: u8 = 0xA1;
 const RECORD_SIZE: usize = 4;
 const SECTOR_SIZE: u32 = FlashStorage::SECTOR_SIZE;
 const SLOTS_PER_SECTOR: usize = SECTOR_SIZE as usize / RECORD_SIZE;
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq, defmt::Format)]
-pub struct AudioSettings {
-    pub sound_enabled: bool,
-    pub volume: VolumeLevel,
-}
-
-impl Default for AudioSettings {
-    fn default() -> Self {
-        Self {
-            sound_enabled: true,
-            volume: VolumeLevel::High,
-        }
-    }
-}
 
 fn encode_record(settings: AudioSettings) -> [u8; RECORD_SIZE] {
     let vol_bits: u8 = match settings.volume {

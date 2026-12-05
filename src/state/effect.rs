@@ -1,9 +1,9 @@
 use crate::{
+    audio_synth::{AudioSink, BatteryInfo, SoundEffect, VolumeLevel},
     config_consts::{
         CELEBRATION_ANIM_TICK_DUR, POP_ANIM_STEP_DUR, POP_ANIM_STEPS, RESET_WAVE_STEP_DUR,
     },
     grid::{BubbleVisual, hit_test_bubble},
-    hardware_controllers::{AudioController, BatteryInfo, SoundEffect, VolumeLevel},
     state::{ActivePop, ScreenShown, State},
     utils::{TimerFuture, timer_future_at, timer_future_in},
 };
@@ -14,9 +14,9 @@ use embassy_time::Instant;
 #[derive(Debug, defmt::Format)]
 pub struct PlaySound(pub SoundEffect, pub VolumeLevel);
 
-impl Effect<&AudioController<'_>> for PlaySound {
+impl<A: AudioSink> Effect<&A> for PlaySound {
     type Output = ();
-    fn resolve(self, audio_controller: &AudioController<'_>) -> Self::Output {
+    fn resolve(self, audio_controller: &A) -> Self::Output {
         audio_controller.play(self.0, self.1);
     }
 }

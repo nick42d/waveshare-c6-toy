@@ -1,10 +1,10 @@
 use crate::{
+    audio_synth::{AudioSettings, BatteryInfo, VolumeLevel},
     config_consts::{
         COMBO_WINDOW, FULL_GRID_COLS, FULL_GRID_ROWS, INFLATE_ANIM_STEPS, MAX_ACTIVE_POPS,
         MAX_BUBBLES, MAX_COMBO,
     },
     grid::{Bubble, BubbleStyle, BubbleVisual, CropOffset, is_bubble_playable},
-    hardware_controllers::{AudioSettings, BatteryInfo, VolumeLevel},
     ui::{CelebrationScreen, DisplayState, HeaderState},
 };
 use embassy_time::Instant;

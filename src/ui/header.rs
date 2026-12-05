@@ -1,9 +1,9 @@
+use crate::audio_synth::{BatteryInfo, VolumeLevel};
 use crate::config_consts::{
     BATTERY_BOLT_COLOUR, BATTERY_LOW_COLOUR, BATTERY_LOW_THRESHOLD_PCT, BATTERY_OK_COLOUR,
     HEADER_ACCENT_COLOUR, HEADER_BG_COLOUR, HEADER_TEXT_COLOUR, SPEAKER_OFF_COLOUR,
     SPEAKER_ON_COLOUR,
 };
-use crate::hardware_controllers::{BatteryInfo, VolumeLevel};
 use crate::ui::header_rect;
 use core::fmt::Write;
 use embedded_graphics::{

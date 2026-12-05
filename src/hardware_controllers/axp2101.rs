@@ -1,13 +1,7 @@
+use crate::audio_synth::BatteryInfo;
 use axp2101_dd::{Axp2101, Axp2101Async, AxpError, LdoId};
 use embassy_time::{Duration, Timer};
 use esp_hal::i2c::master::I2c;
-
-#[derive(Copy, Clone, PartialEq, Eq, Debug, defmt::Format)]
-pub struct BatteryInfo {
-    pub present: bool,
-    pub percent: u8,
-    pub charging: bool,
-}
 
 pub struct Axp2101Controller;
 

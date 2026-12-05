@@ -1,4 +1,5 @@
-use crate::config_consts::{AUDIO_SAMPLE_RATE_HZ, BusPeripherals, DISPLAY_SPI_FREQ_MHZ};
+use crate::board_peripherals::BusPeripherals;
+use crate::config_consts::{AUDIO_SAMPLE_RATE_HZ, DISPLAY_SPI_FREQ_MHZ};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
 use esp_hal::dma::{DmaRxBuf, DmaTxBuf};
@@ -79,14 +80,15 @@ pub fn init_board_buses(
     }
 }
 
-pub use axp2101::{Axp2101Controller, BatteryInfo};
+pub use crate::audio_synth::BatteryInfo;
+pub use axp2101::Axp2101Controller;
 pub use co5300_display::{Co5300DisplayController, SPI_DMA_TX_BYTES, StripFramebuffer};
 pub use cst9220_touch::Cst9220TouchController;
 pub use es8311_audio::{
-    AUDIO_BUF_BYTES, AudioController, AudioRequest, Es8311AudioController, SoundEffect, VolumeLevel,
+    AUDIO_BUF_BYTES, AudioController, AudioRequest, Es8311AudioController, VolumeLevel,
 };
 pub use qmi8658_imu::Qmi8658ImuController;
-pub use settings_store::{AudioSettings, AudioSettingsStore};
+pub use settings_store::AudioSettingsStore;
 
 pub mod axp2101;
 pub mod co5300_display;

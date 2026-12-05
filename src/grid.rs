@@ -8,7 +8,6 @@ use embedded_graphics::{
     prelude::{Point, Size},
     primitives::Rectangle,
 };
-use esp_hal::rng::Rng;
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug, defmt::Format)]
 pub enum BubbleVisual {
@@ -25,11 +24,11 @@ pub struct CropOffset {
 }
 
 impl CropOffset {
-    pub fn random(rng: &Rng) -> Self {
+    pub fn random(rng: &mut fastrand::Rng) -> Self {
         let span_x = (FULL_CELL_SIZE / 2) as u32;
         let span_y = (FULL_ROW_STEP / 2) as u32;
-        let ox = (rng.random() % span_x) as i32 * 2;
-        let oy = (rng.random() % span_y) as i32 * 2;
+        let ox = rng.u32(..span_x) as i32 * 2;
+        let oy = rng.u32(..span_y) as i32 * 2;
         Self { x: ox, y: oy }
     }
 }
@@ -112,9 +111,9 @@ fn pick<T: Copy>(items: &[T], rand: u32) -> T {
 }
 
 impl BubbleStyle {
-    pub fn random(rng: &Rng) -> Self {
-        let r0 = rng.random();
-        let r1 = rng.random();
+    pub fn random(rng: &mut fastrand::Rng) -> Self {
+        let r0 = rng.u32(..);
+        let r1 = rng.u32(..);
         Self {
             jitter_x: (r0 % JITTER_SPAN) as i8 + JITTER_MIN,
             jitter_y: ((r0 >> 3) % JITTER_SPAN) as i8 + JITTER_MIN,

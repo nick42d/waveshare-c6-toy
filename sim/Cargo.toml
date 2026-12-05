@@ -1,0 +1,16 @@
+[package]
+name = "waveshare-c6-sim"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+defmt = { version = "1.0.1", features = ["alloc"] }
+effect-lite = { version = "0.2.0", path = "../../effect-lite/effect-lite" }
+embassy-futures = "0.1.2"
+embassy-time = { version = "0.5.0", features = ["std", "generic-queue-8", "defmt"] }
+embedded-graphics = "0.8.2"
+embedded-graphics-simulator = "=0.8.0"
+fastrand = "=2.5.0"
+heapless = "0.9.2"
+pin-project = "1.1.11"
+rodio = { version = "=0.23.0", default-features = false, features = ["playback"] }

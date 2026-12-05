@@ -7,8 +7,9 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
+use crate::board_peripherals::assign_peripherals;
+use crate::config_consts::I2C_FREQ_KHZ;
 use crate::ui::DisplayState;
-use crate::config_consts::{I2C_FREQ_KHZ, assign_peripherals};
 use crate::grid::{BubbleStyle, CropOffset};
 use crate::hardware_controllers::{
     AUDIO_BUF_BYTES, AudioController, AudioRequest, AudioSettingsStore, Axp2101Controller,
@@ -38,6 +39,8 @@ use esp_hal::timer::timg::TimerGroup;
 use esp_println as _;
 use static_cell::StaticCell;
 
+mod audio_synth;
+mod board_peripherals;
 mod config_consts;
 mod grid;
 mod hardware_controllers;
@@ -138,12 +141,14 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(battery_monitor(i2c_bus, MESSAGE_CHANNEL.sender()).unwrap());
     info!("Tasks spawned");
 
-    let rng = Rng::new();
+    let hw_rng = Rng::new();
+    let mut app_rng =
+        fastrand::Rng::with_seed((u64::from(hw_rng.random()) << 32) | u64::from(hw_rng.random()));
 
     let mut state = State::new(
         initial_audio,
-        CropOffset::random(&rng),
-        || BubbleStyle::random(&rng),
+        CropOffset::random(&mut app_rng),
+        || BubbleStyle::random(&mut app_rng),
     );
     if let Some(frame) = state.take_changed_display_state() {
         DISPLAY_SIGNAL.signal(frame);
@@ -160,7 +165,7 @@ async fn main(spawner: Spawner) -> ! {
             &mut poll_first,
             rx.receive(),
             unbiased_select_slice(
-                rng.random() as usize,
+                hw_rng.random() as usize,
                 core::pin::Pin::new(futures_executor.as_mut_slice()),
             ),
         )
@@ -180,7 +185,9 @@ async fn main(spawner: Spawner) -> ! {
 
         let effects = event.resolve(&mut state);
         if effects.regenerate_sheet {
-            state.set_sheet_layout(CropOffset::random(&rng), || BubbleStyle::random(&rng));
+            state.set_sheet_layout(CropOffset::random(&mut app_rng), || {
+                BubbleStyle::random(&mut app_rng)
+            });
         }
         settings_store.save(state.audio_settings());
 
